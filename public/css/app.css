@@ -5,13 +5,30 @@
         .apple-card { background: #FFFFFF; border-radius: 18px; box-shadow: 0 4px 20px rgba(0,0,0,0.03); border: 1px solid rgba(0,0,0,0.05); }
         .apple-btn { background: #007AFF; color: white; border-radius: 10px; font-weight: 600; font-size: 13px; transition: all 0.2s; cursor: pointer; }
         .apple-btn:hover { background: #0062CC; }
+        /* BUG 6 (2026-11-29): tombol Masuk yang di-disable selama login
+         * tetap terbaca sebagai "sedang bekerja", bukan tombol mati. */
+        .apple-btn:disabled { opacity: 0.65; cursor: wait; }
+        .apple-btn:disabled:hover { background: #007AFF; }
+        /* Spinner kecil di dalam tombol (login "Memeriksa..."). */
+        .btn-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid rgba(255,255,255,0.4); border-top-color: #fff; border-radius: 9999px; vertical-align: -1px; margin-right: 6px; animation: cp-spin 0.8s linear infinite; }
+        @keyframes cp-spin { to { transform: rotate(360deg); } }
+        /* BUG 5 (2026-11-29): dot sinkronisasi berdenyut selama sync, supaya
+         * terlihat sedang berjalan — bukan hijau diam seperti sudah selesai. */
+        .sync-pulse { animation: cp-sync-pulse 1.2s ease-in-out infinite; }
+        @keyframes cp-sync-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
         .apple-btn-secondary { background: #F2F2F7; color: #1D1D1F; border-radius: 10px; font-weight: 600; font-size: 13px; transition: all 0.2s; cursor: pointer; }
         .apple-btn-secondary:hover { background: #E5E5EA; }
         .apple-input { background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px; padding: 10px 12px; font-size: 13px; width: 100%; outline: none; transition: 0.2s; }
         .apple-input:focus { background: #FFFFFF; border-color: #007AFF; box-shadow: 0 0 0 3px rgba(0,122,255,0.1); }
         .apple-label { display: block; font-size: 11px; font-weight: 700; color: #6B7280; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 5px; }
 
-        .nav-item { display: flex; align-items: center; gap: 11px; padding: 9.5px 12px; border-radius: 11px; font-size: 13.5px; font-weight: 500; color: #4B5563; cursor: pointer; transition: 0.15s; }
+        .nav-item { display: flex; align-items: center; gap: 11px; padding: 9.5px 12px; border-radius: 11px; font-size: 13.5px; font-weight: 500; color: #4B5563; cursor: pointer; transition: 0.15s; white-space: normal; line-height: 1.3; }
+        /* 2026-11-29 (Grup B): label "Learning & Brand DNA" terpotong di
+         * sidebar — ikon tidak boleh menyusut dan label harus boleh
+         * membungkus ke 2 baris, bukan terpotong oleh overflow container
+         * sidebar. Label dibungkus <span> di index.html (nav-brandcontext). */
+        .nav-item i { flex: none; }
+        .nav-item span { min-width: 0; }
         .nav-item:hover { background: #F3F4F6; color: #111827; }
         .nav-active { background: #EFF6FF !important; color: #007AFF !important; font-weight: 700; }
 

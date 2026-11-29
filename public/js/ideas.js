@@ -98,6 +98,16 @@
             return n.toLocaleString('id-ID');
         }
 
+        /* Bug 8 (sama seperti feeds/composer): thumbnail tren dari CDN platform
+         * bisa kedaluwarsa/mati. Ganti <img> yang gagal dengan placeholder yang
+         * sama seperti bila tidak ada thumbnail — jangan biarkan kotak kosong. */
+        function ideasThumbFailed(img) {
+            const d = document.createElement('div');
+            d.className = 'ideas-thumb ideas-thumb-empty';
+            d.innerHTML = '<i class="ph ph-image text-3xl text-gray-300"></i>';
+            img.replaceWith(d);
+        }
+
         function ideasEngagement(it) {
             return ideasNum(it.views) + ideasNum(it.likes) + ideasNum(it.comments);
         }
@@ -158,21 +168,42 @@
             return typed || ideasState.query;
         }
 
+        /* 2026-11-29 (Grup B): health check GET /api/apify dulu TANPA
+         * timeout — bila request menggantung (cold start serverless /
+         * jaringan), "Memeriksa koneksi Apify…" tampil selamanya tanpa
+         * kesimpulan, dan guard healthChecking memblokir percobaan ulang.
+         * Sekarang dibatasi 15 detik: habis waktu = kesimpulan gagal +
+         * tombol "Periksa lagi". Endpoint health sendiri hanya boolean
+         * dari env token (api/apify.js) — tidak ada panggilan eksternal
+         * di sisi server, jadi gantungnya dari sisi klien/jaringan. */
+        const IDEAS_HEALTH_TIMEOUT_MS = 15000;
+        let _ideasHealthSeq = 0; /* cek lama yang telat pulang tidak boleh menimpa hasil cek baru */
+
         /* ---- Health check Apify: GET /api/apify (tanpa runId). ---- */
         async function checkApifyHealth() {
             if (ideasState.healthChecking || ideasState.apifyConnected !== null) return;
             ideasState.healthChecking = true;
+            const seq = ++_ideasHealthSeq;
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), IDEAS_HEALTH_TIMEOUT_MS);
             try {
-                const res = await fetch('/api/apify');
+                const res = await fetch('/api/apify', { signal: ctrl.signal });
                 const json = await safeJsonResponse(res);
+                if (seq !== _ideasHealthSeq) return; /* sudah ada cek baru */
                 ideasState.apifyConnected = !!(json && json.success && json.apifyConnected);
                 ideasState.healthError = ideasState.apifyConnected ? '' : 'Apify belum terhubung.';
             } catch (e) {
-                /* Endpoint belum ada di deployment / network gagal: perlakukan
-                 * sebagai belum terhubung — UI menampilkan instruksi, bukan crash. */
+                if (seq !== _ideasHealthSeq) return; /* sudah ada cek baru */
+                /* Endpoint belum ada di deployment / network gagal / timeout:
+                 * perlakukan sebagai belum terhubung — UI menampilkan
+                 * instruksi + tombol "Periksa lagi", bukan crash. */
                 ideasState.apifyConnected = false;
-                ideasState.healthError = 'Tidak bisa memeriksa koneksi Apify: ' + e.message;
+                ideasState.healthError = (e && e.name === 'AbortError')
+                    ? 'Pemeriksaan koneksi Apify kehabisan waktu (15 detik) — server tidak menjawab. Coba "Periksa lagi" di bawah.'
+                    : 'Tidak bisa memeriksa koneksi Apify: ' + e.message;
             } finally {
+                clearTimeout(timer);
+                if (seq !== _ideasHealthSeq) return;
                 ideasState.healthChecking = false;
                 renderIdeasDashboard();
             }
@@ -455,7 +486,7 @@
 
             /* Health check sekali saat view pertama dibuka. */
             if (ideasState.apifyConnected === null) {
-                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Memeriksa koneksi Apify…</p><p>Menunggu jawaban health check /api/apify.</p></div>`;
+                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Memeriksa koneksi Apify…</p><p>Menunggu jawaban health check /api/apify (maks. 15 detik). Bila tidak ada jawaban, halaman akan menampilkan kesimpulan — terhubung atau belum — beserta tombol "Periksa lagi".</p></div>`;
                 resultsEl.innerHTML = '';
                 if (noteEl) noteEl.innerText = '';
                 checkApifyHealth();
@@ -470,7 +501,7 @@
                         <p>Halaman Ide &amp; Tren hanya menampilkan tren publik dari Apify — dan token Apify belum diset, jadi belum ada tren yang bisa dicari. Tidak ada data contoh yang ditampilkan di sini.</p>
                         <p class="mt-2"><strong>Cara menghubungkan:</strong> Vercel Dashboard → project ContentPlan → Settings → Environment Variables → tambah <code>APIFY_API_TOKEN</code> (isi token Apify) → Save → <strong>Redeploy</strong> agar fungsi serverless membaca nilai baru. Token tidak pernah ditulis di repo/file mana pun.</p>
                         <p class="mt-2 text-gray-400">${esc(ideasState.healthError || '')} Bila token sudah diset tapi halaman ini masih muncul, periksa deploy terbaru sudah jalan (endpoint: GET /api/apify harus mengembalikan apifyConnected: true).</p>
-                        <p class="mt-2"><button type="button" onclick="ideasRetryHealth()" class="apple-btn-secondary px-3 py-2">Periksa lagi</button></p>
+                        <p class="mt-3 flex flex-wrap gap-2"><button type="button" onclick="ideasRetryHealth()" class="apple-btn-secondary px-3 py-2">Periksa lagi</button><button type="button" onclick="openNewComposerPost()" class="apple-btn px-3 py-2">Buat Post</button></p>
                     </div>`;
                 resultsEl.innerHTML = '';
                 if (noteEl) noteEl.innerText = '';
@@ -500,13 +531,13 @@
                         <div class="text-xs text-gray-500 space-y-1">${lines}</div>
                     </div>`;
             } else if (ideasState.error) {
-                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Pencarian gagal</p><p>${esc(ideasState.error)}</p><p class="mt-2">Coba lagi dengan keyword lain, atau periksa actor Apify di Apify Console (ID actor masih provisional — lihat APIFY-NOTES.md).</p></div>`;
+                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Pencarian gagal</p><p>${esc(ideasState.error)}</p><p class="mt-2">Coba lagi dengan keyword lain, atau periksa actor Apify di Apify Console (ID actor masih provisional — lihat APIFY-NOTES.md).</p><p class="mt-3 flex flex-wrap gap-2"><button type="button" onclick="searchIdeas()" class="apple-btn px-3 py-2">Coba lagi</button><button type="button" onclick="openNewComposerPost()" class="apple-btn-secondary px-3 py-2">Buat Post</button></p></div>`;
             } else if (anyRun && items.length === 0 && failedRuns.length > 0) {
                 statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Tidak ada hasil</p><p>${failedRuns.map(e => esc(ideasPlatformLabel(e.pid)) + ': ' + esc(e.run.error || 'gagal')).join(' ')}</p></div>`;
             } else if (anyRun && items.length === 0) {
-                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Tidak ada konten performing untuk "${esc(ideasState.query)}" dalam ${esc(String(ideasState.days))} hari terakhir</p><p>Coba kata kunci lain, rentang yang lebih panjang (30 hari), atau platform lain. Hasil kosong ditampilkan apa adanya — tidak ada angka buatan.</p></div>`;
+                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Tidak ada konten performing untuk "${esc(ideasState.query)}" dalam ${esc(String(ideasState.days))} hari terakhir</p><p>Coba kata kunci lain, rentang yang lebih panjang (30 hari), atau platform lain. Hasil kosong ditampilkan apa adanya — tidak ada angka buatan.</p><p class="mt-3 flex flex-wrap gap-2"><button type="button" onclick="document.getElementById('ideas-query').focus()" class="apple-btn px-3 py-2">Coba kata kunci lain</button><button type="button" onclick="openNewComposerPost()" class="apple-btn-secondary px-3 py-2">Buat Post</button></p></div>`;
             } else if (!anyRun) {
-                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Cari tren untuk menemukan referensi</p><p>Tulis kata kunci topik (mis. <em>kopi viral</em>, <em>resep masakan</em>, <em>Roblox horror</em>), pilih platform dan rentang waktu, lalu klik "Cari tren". Hasilnya adalah konten publik kreator lain yang sedang performing — bukan data akun Ferry.</p></div>`;
+                statusEl.innerHTML = `<div class="an-empty"><p class="font-bold text-gray-700 mb-1">Cari tren untuk menemukan referensi</p><p>Tulis kata kunci topik (mis. <em>kopi viral</em>, <em>resep masakan</em>, <em>Roblox horror</em>), pilih platform dan rentang waktu, lalu klik "Cari tren". Hasilnya adalah konten publik kreator lain yang sedang performing — bukan data akun Ferry.</p><p class="mt-3 flex flex-wrap gap-2"><button type="button" onclick="document.getElementById('ideas-query').focus()" class="apple-btn px-3 py-2">Tulis kata kunci</button><button type="button" onclick="openNewComposerPost()" class="apple-btn-secondary px-3 py-2">Buat Post</button></p></div>`;
             } else {
                 const total = items.length;
                 const perPlat = runEntries.map(e => esc(ideasPlatformLabel(e.pid)) + ' ' + esc(String((ideasState.results[e.pid] || []).length))).join(' · ');
@@ -522,7 +553,7 @@
                     const score = ideasScore(it);
                     const saved = ideasIsSaved(it.url || '');
                     const thumb = it.thumbnail
-                        ? `<img src="${esc(it.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="ideas-thumb" onerror="this.style.display='none'">`
+                        ? `<img src="${esc(it.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="ideas-thumb" onerror="ideasThumbFailed(this)">`
                         : `<div class="ideas-thumb ideas-thumb-empty"><i class="ph ph-image text-3xl text-gray-300"></i></div>`;
                     const authorHtml = it.authorUrl
                         ? `<a href="${esc(it.authorUrl)}" target="_blank" rel="noopener" class="font-bold text-gray-800 hover:underline">${esc('@' + it.author)}</a>`
@@ -565,6 +596,7 @@
 
         /* Tombol "Periksa lagi" di empty state belum terhubung. */
         function ideasRetryHealth() {
+            _ideasHealthSeq++; /* batalkan hasil cek lama yang mungkin masih menggantung */
             ideasState.apifyConnected = null;
             ideasState.healthChecking = false;
             ideasState.healthError = '';

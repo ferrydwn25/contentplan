@@ -25,9 +25,9 @@
                                 </div>
                             </div>
                             <div class="text-xs text-gray-600 space-y-1 bg-gray-50 p-3 rounded-xl border border-gray-100">
-                                <p><strong>Mood:</strong> ${esc(b.mood || '-')}</p>
+                                <p><strong>Suasana:</strong> ${esc(b.mood || '-')}</p>
                                 <p><strong>Gaya Narasi:</strong> ${esc(b.narrative_style || '-')}</p>
-                                <p><strong>Guidelines:</strong> ${esc(b.guidelines || '-')}</p>
+                                <p><strong>Panduan:</strong> ${esc(b.guidelines || '-')}</p>
                             </div>
                             ${b.learned_patterns ? `
                                 <div class="text-[11px] bg-indigo-50/70 text-indigo-800 p-2.5 rounded-xl border border-indigo-100">

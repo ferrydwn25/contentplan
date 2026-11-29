@@ -20,6 +20,26 @@
         state.feedOrders = state.feedOrders || {};      // P2: urutan tersimpan per 'brand|platform'
         state.feedSelected = null;                      // key item terpilih di inspector
 
+        /* Grup D (29 Nov 2026) — Bug 7/8.
+         * isSampleContent: post contoh dari setup awal (judul "Konten contoh ..."
+         * atau content_description "Data contoh dari setup awal ..."). Definisi
+         * identik juga ada di composer.js supaya tiap file tetap benar bila
+         * dimuat sendiri.
+         * feedThumbFallback: placeholder ber-gaya yang selalu dirender DI BELAKANG
+         * <img> thumbnail. Bila <img> gagal dimuat (mis. URL CDN TikTok bertanda
+         * tangan sudah kedaluwarsa), onerror="this.remove()" menyingkap
+         * placeholder ini — jadi tidak pernah ada kotak hitam kosong. */
+        function isSampleContent(c) {
+            if (!c) return false;
+            const title = String(c.content_title || c.title || '');
+            const desc = String(c.content_description || c.description || '');
+            return title.indexOf('Konten contoh') === 0 || desc.indexOf('Data contoh dari setup awal') !== -1;
+        }
+        function feedThumbFallback(title, platform) {
+            const icon = platform === 'YouTube' ? '\u25B6' : platform === 'Instagram' ? '\u25CE' : platform === 'Threads' ? '@' : '\u266A';
+            return `<div class="absolute inset-0 bg-gradient-to-br from-gray-700 to-gray-900 flex flex-col items-center justify-center gap-1 p-2 text-center"><span class="text-white/70 text-lg leading-none">${icon}</span><span class="text-white text-[11px] font-bold leading-snug line-clamp-3">${esc(title || '(Tanpa judul)')}</span><span class="text-white/50 text-[9px] font-semibold">Thumbnail tidak tersedia</span></div>`;
+        }
+
         /* Brand untuk kunci urutan 'brand|platform' (FEED_LAYOUT).
          * Bila activeBrand sudah satu brand, pakai itu. Bila "All Brands",
          * turunkan dari post terjadwal yang sedang tampil di platform ini:
@@ -188,8 +208,24 @@
         /* Satu bentuk item untuk terjadwal + live, supaya grid compact bisa
          * diurutkan kronologis gabungan dan HP bisa me-render keduanya. */
 
+        /* Grup A — teks jadwal/status untuk SATU item feed. Post tanpa
+         * tanggal tampil 'Belum dijadwalkan' (bukan 'undefined' + jam
+         * 19:00); status = status Sheet yang sebenarnya + badge Contoh. */
+        function feedScheduleText(it) {
+            return it.date ? (it.date + (it.time ? ' ' + it.time : '')) : 'Belum dijadwalkan';
+        }
+        function feedStatusText(it) {
+            return it.status + (it.isExample ? ' \u2022 Contoh' : '');
+        }
+
         function getFeedItems() {
-            const scheduled = getFilteredContents()
+            /* Grup A: item terjadwal memakai post ternormalisasi (core.js)
+             * — sumber data yang sama dengan Kalender & Buat Post. Sebelumnya
+             * tanggal kosong jadi harfiah 'undefined', jam kosong jadi
+             * default '19:00' (seolah terjadwal jam itu), dan status kosong
+             * jadi 'Planned'. Sekarang: tanpa tanggal -> date '', tanpa jam
+             * -> time '', status kosong/tak dikenal -> 'Draft'. */
+            const scheduled = getNormalizedContents()
                 .filter(c => c.platform === state.feedPlatform && c.content_status !== 'Published')
                 .map(c => ({
                     key: 'c_' + c.content_id,
@@ -197,11 +233,13 @@
                     id: c.content_id,
                     title: c.content_title || '(Tanpa judul)',
                     caption: c.caption || '',
-                    date: String(c.scheduled_date).split('T')[0],
-                    time: cleanTimeStr(c.scheduled_time, '19:00'),
-                    sortDate: String(c.scheduled_date).split('T')[0] + ' ' + cleanTimeStr(c.scheduled_time, '19:00'),
-                    status: c.content_status || 'Planned',
+                    date: c.scheduled_date,
+                    time: c.scheduled_time,
+                    sortDate: c.isScheduled ? (c.scheduled_date + ' ' + (c.scheduled_time || '')) : '',
+                    status: c.content_status,
+                    isExample: c.isExample,
                     brand: c.brand_name,
+                    sample: isSampleContent(c),
                     thumb: c.thumbnail_url || '',
                     views: 0, likes: 0, comments: 0
                 }));
@@ -300,7 +338,7 @@
             const conn = state.connections.find(c =>
                 c.platform === state.feedPlatform && (state.activeBrand === 'ALL' || c.brand_name === state.activeBrand)
             );
-            const brandLabel = state.activeBrand === 'ALL' ? 'All Brands' : state.activeBrand;
+            const brandLabel = state.activeBrand === 'ALL' ? 'Semua Brand' : state.activeBrand;
 
             document.getElementById('feed-profile-name').innerText = conn ? conn.username : `@${brandLabel.replace(/\s+/g, '')} (${state.feedPlatform})`;
             document.getElementById('feed-profile-avatar').innerText = brandLabel.charAt(0).toUpperCase();
@@ -351,6 +389,7 @@
                     <i class="ph ph-squares-four text-4xl text-gray-300 mb-2"></i>
                     <h4 class="font-bold text-base text-gray-900">Belum ada feed untuk ${state.feedPlatform}</h4>
                     <p class="text-xs text-gray-500 mt-1">Buat jadwal post di Kalender/Buat Post atau klik "Tarik Feeds API" di pojok kanan atas.</p>
+                    <p class="mt-4"><button type="button" onclick="openNewComposerPostForFeed()" class="apple-btn px-4 py-2 text-xs">Buat Post</button></p>
                 `;
                 return;
             }
@@ -361,14 +400,14 @@
                 grid.innerHTML = all.map(it => {
                     const inner = it.kind === 'scheduled'
                         ? `<div onclick="editPostInComposer('${it.id}')" class="feed-tile-compact aspect-square group" title="${esc(it.title)}">
-                                ${it.thumb ? `<img src="${it.thumb}" class="w-full h-full object-cover group-hover:scale-105 transition">` : `<div class="w-full h-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center p-2"><span class="text-white text-[11px] font-bold leading-snug line-clamp-3 text-center">${esc(it.title)}</span></div>`}
+                                ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition">` : ''}
                                 <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-1.5 pt-4 flex items-end justify-between">
-                                    <span class="text-white text-[9px] font-bold">${it.date} • ${it.status}</span>
+                                    <span class="text-white text-[9px] font-bold">${esc(feedScheduleText(it))} • ${esc(feedStatusText(it))}</span>
                                     <button type="button" onclick="event.stopPropagation(); deletePostById('${it.id}')" class="bg-black/60 hover:bg-red-600 text-white w-5 h-5 rounded-full text-[10px] font-bold cursor-pointer">×</button>
                                 </div>
                             </div>`
                         : `<a href="${esc(it.permalink)}" target="_blank" class="feed-tile-compact aspect-square group" title="${esc(it.title)}">
-                                ${it.thumb ? `<img src="${it.thumb}" class="w-full h-full object-cover group-hover:scale-105 transition">` : `<div class="w-full h-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center p-2"><span class="text-white text-[11px] font-bold leading-snug line-clamp-3 text-center">${esc(it.title)}</span></div>`}
+                                ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition">` : ''}
                                 <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-1.5 pt-4 flex items-end justify-between">
                                     <span class="text-green-300 text-[9px] font-bold">✓ Live • ♥ ${it.likes.toLocaleString()}</span>
                                     <span class="text-white/80 text-[9px] font-semibold">${it.date}</span>
@@ -379,51 +418,59 @@
                 return;
             }
 
+            /* 2026-11-29 (Grup B, bug #9): Threads DULU daftar baris
+             * horizontal (space-y-2) padahal menu bernama "Feeds & Grid".
+             * Sekarang grid kartu responsif 1/2/3 kolom; data, handler,
+             * dan logika status TIDAK berubah. */
             if (state.feedPlatform === 'Threads') {
-                grid.className = "space-y-2";
+                grid.className = "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3";
                 grid.innerHTML = all.map(it => it.kind === 'scheduled' ? `
-                    <div onclick="editPostInComposer('${it.id}')" class="apple-card p-4 border-l-4 border-blue-600 cursor-pointer hover:bg-blue-50/20">
-                        <div class="flex justify-between items-center text-xs mb-1.5">
-                            <span class="font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">📅 Terjadwal: ${it.date} ${it.time}</span>
-                            <span class="text-gray-400 font-semibold">${esc(it.brand)}</span>
+                    <div onclick="editPostInComposer('${it.id}')" class="apple-card p-4 border-l-4 border-blue-600 cursor-pointer hover:bg-blue-50/20 flex flex-col gap-1.5">
+                        <div class="flex justify-between items-center text-xs">
+                            <span class="font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">📅 ${esc(feedScheduleText(it))}</span>
+                            <button type="button" onclick="event.stopPropagation(); deletePostById('${it.id}')" class="bg-black/5 hover:bg-red-600 hover:text-white text-gray-500 w-6 h-6 rounded-full text-xs font-bold cursor-pointer shrink-0">×</button>
                         </div>
-                        <h4 class="font-bold text-sm text-gray-900">${esc(it.title)}</h4>
-                        <p class="text-xs text-gray-600 mt-1 line-clamp-2">${esc(it.caption || '')}</p>
+                        <h4 class="font-bold text-sm text-gray-900">${esc(it.title)}${it.sample ? ' <span class="bg-amber-100 text-amber-700 text-[10px] px-1.5 py-0.5 rounded-full align-middle">Contoh</span>' : ''}</h4>
+                        <p class="text-xs text-gray-600 line-clamp-3">${esc(it.caption || '')}</p>
+                        <p class="text-[11px] text-gray-400 font-semibold mt-auto pt-1">${esc(it.status)} • ${esc(it.brand)}</p>
                     </div>
                 ` : `
-                    <div class="apple-card p-4 space-y-1.5">
+                    <div class="apple-card p-4 space-y-1.5 border-l-4 border-green-500">
                         <div class="flex justify-between items-center text-xs">
                             <span class="font-bold text-green-700 bg-green-50 px-2.5 py-0.5 rounded-full">✓ Live di Threads</span>
                             <span class="text-gray-400">${it.date}</span>
                         </div>
-                        <p class="text-sm text-gray-800">${esc(it.caption)}</p>
+                        <p class="text-sm font-bold text-gray-900">${esc(it.title)}</p>
+                        <p class="text-xs text-gray-600 line-clamp-3">${esc(it.caption)}</p>
                     </div>
                 `).join('');
                 return;
             }
 
-            /* TikTok / YouTube: daftar vertikal rapat (thumbnail kecil 9:16
-             * + judul 1 baris + meta), bukan kartu raksasa 320×570. */
-            grid.className = "space-y-2";
+            /* 2026-11-29 (Grup B, bug #9): TikTok / YouTube DULU daftar
+             * baris horizontal rapat (space-y-2 + .feed-row-compact).
+             * Sekarang grid kartu vertikal 9:16 (2/3/4 kolom) ala feed
+             * video; mockup HP (renderPhoneFeed) TIDAK disentuh, dan
+             * fallback thumbnail (gradient + judul bila tanpa thumb)
+             * dipertahankan apa adanya. */
+            grid.className = "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3";
             grid.innerHTML = all.map(it => it.kind === 'scheduled' ? `
-                <div onclick="editPostInComposer('${it.id}')" class="feed-row-compact group">
-                    <div class="w-12 shrink-0 aspect-[9/16] rounded-lg overflow-hidden bg-gray-900 flex items-center justify-center">
-                        ${it.thumb ? `<img src="${it.thumb}" class="w-full h-full object-cover">` : `<span class="text-white text-[10px] font-bold px-1 text-center leading-tight line-clamp-3">${esc(it.title)}</span>`}
+                <div onclick="editPostInComposer('${it.id}')" class="feed-tile-compact aspect-[9/16] group" title="${esc(it.title)}">
+                    ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition">` : ''}
+                    <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2.5 pt-6">
+                        <p class="text-white text-xs font-bold leading-snug line-clamp-2">${esc(it.title)}</p>
+                        <p class="text-white/80 text-[10px] font-semibold mt-0.5">📅 ${esc(feedScheduleText(it))} • ${esc(feedStatusText(it))}</p>
+                        <p class="text-white/60 text-[10px] font-semibold">${esc(it.brand)}</p>
                     </div>
-                    <div class="flex-1 min-w-0">
-                        <p class="font-bold text-xs text-gray-900 truncate">${esc(it.title)}</p>
-                        <p class="text-[11px] text-gray-500 mt-0.5">📅 ${it.date} ${it.time} • ${it.status} • ${esc(it.brand)}</p>
-                    </div>
-                    <button type="button" onclick="event.stopPropagation(); deletePostById('${it.id}')" class="bg-black/5 hover:bg-red-600 hover:text-white text-gray-500 w-6 h-6 rounded-full text-xs font-bold cursor-pointer shrink-0">×</button>
+                    <button type="button" onclick="event.stopPropagation(); deletePostById('${it.id}')" class="absolute top-2 right-2 bg-black/60 hover:bg-red-600 text-white w-6 h-6 rounded-full text-xs font-bold cursor-pointer">×</button>
                 </div>
             ` : `
-                <a href="${esc(it.permalink)}" target="_blank" class="feed-row-compact group">
-                    <div class="w-12 shrink-0 aspect-[9/16] rounded-lg overflow-hidden bg-gray-800 flex items-center justify-center">
-                        ${it.thumb ? `<img src="${it.thumb}" class="w-full h-full object-cover">` : `<span class="text-white text-[10px] font-bold px-1 text-center leading-tight line-clamp-3">${esc(it.title)}</span>`}
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <p class="font-bold text-xs text-gray-900 truncate">${esc(it.title)}</p>
-                        <p class="text-[11px] text-gray-500 mt-0.5">✓ Live • ${it.date} • ▶ ${(it.views || 0).toLocaleString()} • ♥ ${(it.likes || 0).toLocaleString()} • 💬 ${(it.comments || 0).toLocaleString()}</p>
+                <a href="${esc(it.permalink)}" target="_blank" class="feed-tile-compact aspect-[9/16] group" title="${esc(it.title)}">
+                    ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition">` : ''}
+                    <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2.5 pt-6">
+                        <p class="text-white text-xs font-bold leading-snug line-clamp-2">${esc(it.title)}</p>
+                        <p class="text-green-300 text-[10px] font-bold mt-0.5">✓ Live • ${it.date}</p>
+                        <p class="text-white/80 text-[10px] font-semibold">▶ ${(it.views || 0).toLocaleString()} • ♥ ${(it.likes || 0).toLocaleString()} • 💬 ${(it.comments || 0).toLocaleString()}</p>
                     </div>
                 </a>
             `).join('');
@@ -436,7 +483,7 @@
             if (!screen) return;
             const { live } = getFeedItems();
             const ordered = getOrderedScheduled();
-            const brandLabel = state.activeBrand === 'ALL' ? 'All Brands' : state.activeBrand;
+            const brandLabel = state.activeBrand === 'ALL' ? 'Semua Brand' : state.activeBrand;
             const conn = state.connections.find(c =>
                 c.platform === state.feedPlatform && (state.activeBrand === 'ALL' || c.brand_name === state.activeBrand)
             );
@@ -451,6 +498,7 @@
                         <i class="ph ph-squares-four text-4xl text-gray-300 mb-2"></i>
                         <h4 class="font-bold text-sm text-gray-900">Belum ada feed untuk ${state.feedPlatform}</h4>
                         <p class="text-xs text-gray-500 mt-1">Buat jadwal post atau tarik feeds API dari tampilan Grid.</p>
+                        <p class="mt-4"><button type="button" onclick="openNewComposerPostForFeed()" class="apple-btn px-4 py-2 text-xs">Buat Post</button></p>
                     </div>`;
                 return;
             }
@@ -474,8 +522,8 @@
                         <div class="grid grid-cols-3 gap-0.5">
                             ${ordered.map(it => `
                                 <div data-feed-key="${it.key}" draggable="${state.feedReorder}" ondragstart="feedDragStart(event, '${it.id}')" ondragover="feedDragOver(event)" ondrop="feedDrop(event, '${it.id}')" onclick="selectFeedItem('${it.key}')" class="feed-tile-compact aspect-square ${state.feedReorder ? 'cursor-move ring-2 ring-indigo-400' : 'cursor-pointer'}">
-                                    ${it.thumb ? `<img src="${it.thumb}" class="w-full h-full object-cover">` : `<div class="w-full h-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center p-1"><span class="text-white text-[9px] font-bold leading-tight line-clamp-3 text-center">${esc(it.title)}</span></div>`}
-                                    <span class="absolute top-1 left-1 bg-blue-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full">📅 ${it.date}</span>
+                                    ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover">` : ''}
+                                    <span class="absolute top-1 left-1 bg-blue-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full">📅 ${esc(feedScheduleText(it))}${it.isExample ? ' • Contoh' : ''}</span>
                                     ${state.feedReorder ? `<span class="absolute bottom-1 right-1 flex gap-0.5">
                                         <button type="button" onclick="event.stopPropagation(); moveFeedItem('${it.id}', -1)" class="bg-black/60 text-white w-5 h-5 rounded-full text-[10px] font-bold">↑</button>
                                         <button type="button" onclick="event.stopPropagation(); moveFeedItem('${it.id}', 1)" class="bg-black/60 text-white w-5 h-5 rounded-full text-[10px] font-bold">↓</button>
@@ -483,7 +531,7 @@
                                 </div>`).join('')}
                             ${live.map(it => `
                                 <a href="${esc(it.permalink)}" target="_blank" data-feed-key="${it.key}" class="feed-tile-compact aspect-square cursor-pointer opacity-90">
-                                    ${it.thumb ? `<img src="${it.thumb}" class="w-full h-full object-cover">` : `<div class="w-full h-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center p-1"><span class="text-white text-[9px] font-bold leading-tight line-clamp-3 text-center">${esc(it.title)}</span></div>`}
+                                    ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover">` : ''}
                                     <span class="absolute top-1 left-1 bg-green-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full">✓ Live</span>
                                 </a>`).join('')}
                         </div>
@@ -513,8 +561,8 @@
                                 <div class="flex-1 min-w-0">
                                     <div class="flex items-center gap-1.5 text-xs">
                                         <span class="font-bold text-gray-900">${esc(userName)}</span>
-                                        <span class="text-gray-400">${it.date}${it.time ? ' ' + it.time : ''}</span>
-                                        ${it.kind === 'scheduled' ? `<span class="text-blue-600 font-bold">📅 ${it.status}</span>` : `<span class="text-green-700 font-bold">✓ Live</span>`}
+                                        <span class="text-gray-400">${esc(feedScheduleText(it))}</span>
+                                        ${it.kind === 'scheduled' ? `<span class="text-blue-600 font-bold">📅 ${esc(feedStatusText(it))}</span>` : `<span class="text-green-700 font-bold">✓ Live</span>`}
                                     </div>
                                     <p class="font-bold text-[13px] text-gray-900 mt-0.5">${esc(it.title)}</p>
                                     ${it.caption ? `<p class="text-xs text-gray-600 mt-0.5 line-clamp-3">${esc(it.caption)}</p>` : ''}
@@ -539,7 +587,7 @@
                 rail: `<span class="phone-rail-item"><span class="phone-rail-icon">♥</span><span class="text-[10px] font-bold">—</span></span>
                        <span class="phone-rail-item"><span class="phone-rail-icon">💬</span><span class="text-[10px] font-bold">—</span></span>
                        <span class="phone-rail-item"><span class="phone-rail-icon">↗</span><span class="text-[10px] font-bold">Bagikan</span></span>`,
-                badge: `📅 ${it.date} ${it.time} • ${it.status}`
+                badge: `📅 ${esc(feedScheduleText(it))} • ${esc(feedStatusText(it))}`
             })).concat(live.map(it => ({
                 ...it,
                 rail: `<span class="phone-rail-item"><span class="phone-rail-icon">♥</span><span class="text-[10px] font-bold">${it.likes.toLocaleString()}</span></span>
@@ -549,7 +597,7 @@
             })));
             screen.innerHTML = slides.map((it, i) => `
                 <div class="phone-slide" data-feed-key="${it.key}" onclick="selectFeedItem('${it.key}')">
-                    ${it.thumb ? `<img src="${it.thumb}" class="absolute inset-0 w-full h-full object-cover">` : `<div class="absolute inset-0 bg-gradient-to-br from-gray-800 via-gray-900 to-black"></div>`}
+                    ${feedThumbFallback(it.title, state.feedPlatform)}${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover">` : ''}
                     <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/40"></div>
                     <div class="absolute top-3 left-3 right-3 flex items-center justify-between">
                         <span class="bg-black/50 backdrop-blur-sm text-white text-[10px] font-bold px-2.5 py-1 rounded-full">${it.badge}</span>
@@ -584,7 +632,7 @@
                     ${state.feedReorder ? `<span class="text-gray-300 shrink-0">⋮⋮</span>` : ''}
                     <div class="flex-1 min-w-0">
                         <p class="text-xs font-bold text-gray-900 truncate">${esc(it.title)}</p>
-                        <p class="text-[10px] text-gray-500">${it.date} ${it.time} • ${it.status}</p>
+                        <p class="text-[10px] text-gray-500">${esc(feedScheduleText(it))} • ${esc(feedStatusText(it))}</p>
                     </div>
                     ${state.feedReorder ? `<span class="flex gap-0.5 shrink-0">
                         <button type="button" onclick="event.stopPropagation(); moveFeedItem('${it.id}', -1)" class="bg-gray-100 hover:bg-gray-200 w-6 h-6 rounded-full text-[11px] font-bold cursor-pointer">↑</button>
@@ -615,14 +663,17 @@
             }
             body.innerHTML = `
                 <div class="space-y-3">
-                    ${it.thumb ? `<img src="${it.thumb}" class="w-full aspect-[9/16] max-h-56 object-cover rounded-xl bg-gray-100">` : ''}
+                    <div class="relative w-full aspect-[9/16] max-h-56 rounded-xl overflow-hidden bg-gray-100">
+                        ${feedThumbFallback(it.title, state.feedPlatform)}
+                        ${it.thumb ? `<img src="${esc(it.thumb)}" onerror="this.remove()" class="absolute inset-0 w-full h-full object-cover">` : ''}
+                    </div>
                     <div>
-                        <p class="text-[10px] font-bold uppercase tracking-wider ${it.kind === 'live' ? 'text-green-700' : 'text-blue-600'}">${it.kind === 'live' ? '✓ Live di ' + state.feedPlatform : '📅 Terjadwal • ' + it.status}</p>
+                        <p class="text-[10px] font-bold uppercase tracking-wider ${it.kind === 'live' ? 'text-green-700' : 'text-blue-600'}">${it.kind === 'live' ? '✓ Live di ' + state.feedPlatform : '📅 Terjadwal • ' + feedStatusText(it)}</p>
                         <h4 class="font-extrabold text-sm text-gray-900 mt-1 leading-snug">${esc(it.title)}</h4>
                         ${it.caption ? `<p class="text-xs text-gray-600 mt-1.5 leading-relaxed line-clamp-4">${esc(it.caption)}</p>` : ''}
                     </div>
                     <div class="text-xs text-gray-600 space-y-1 bg-gray-50 p-3 rounded-xl border border-gray-100">
-                        <p><strong>Tanggal:</strong> ${it.date}${it.time ? ' ' + it.time : ''}</p>
+                        <p><strong>Tanggal:</strong> ${esc(feedScheduleText(it))}</p>
                         ${it.brand ? `<p><strong>Brand:</strong> ${esc(it.brand)}</p>` : ''}
                         ${it.kind === 'live' ? `<p><strong>Performa:</strong> ▶ ${(it.views || 0).toLocaleString()} • ♥ ${(it.likes || 0).toLocaleString()} • 💬 ${(it.comments || 0).toLocaleString()}</p>` : ''}
                     </div>

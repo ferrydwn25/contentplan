@@ -213,7 +213,9 @@
             /* Cache 5 menit + abort fetch sebelumnya — sama seperti feeds. */
             if (!showNotif) {
                 const cached = getLiveCache('analytics', cacheKey);
-                if (cached) { state.liveAnalytics = cached; renderAnalyticsDashboard(); return; }
+                /* BUG 4: pemeriksaan live selesai (dari cache) -> sidebar &
+                 * Pengaturan harus ikut memakai status live yang baru. */
+                if (cached) { state.liveAnalytics = cached; renderAnalyticsDashboard(); if (typeof refreshOAuthStatusViews === 'function') refreshOAuthStatusViews(); return; }
             }
             if (_analyticsAbort) _analyticsAbort.abort();
             _analyticsAbort = new AbortController();
@@ -226,6 +228,10 @@
                     state.liveAnalytics = json.summary;
                     setLiveCache('analytics', cacheKey, state.liveAnalytics);
                     renderAnalyticsDashboard();
+                    /* BUG 4: pemeriksaan live selesai -> sidebar & Pengaturan
+                     * di-render ulang dari byPlatform.connected yang sama
+                     * dengan kartu Analitik (bukan dari status Sheet). */
+                    if (typeof refreshOAuthStatusViews === 'function') refreshOAuthStatusViews();
                     if (showNotif) showToast("Data analitik & retensi berhasil diperbarui dari API!");
                 } else if (showNotif) {
                     showToast("Gagal menarik analitik: " + (json.error || "Error"), true);
@@ -373,7 +379,10 @@
             }
             const badgeEl = document.getElementById('an-detail-badge');
             if (badgeEl) {
-                badgeEl.innerText = info.connected ? 'API Live — data dari akun terhubung' : 'Offline — akun belum terhubung';
+                /* BUG 4: akun ADA di Sheet tapi token ditolak API (mis.
+                 * Threads expired 20 Nov 2026) bukan "belum terhubung". */
+                badgeEl.innerText = info.connected ? 'API Live — data dari akun terhubung'
+                    : (conn ? 'Offline — token kedaluwarsa, perlu hubungkan ulang' : 'Offline — akun belum terhubung');
                 badgeEl.className = 'text-[10px] font-bold px-2 py-1 rounded-full ' + (info.connected ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500');
             }
 

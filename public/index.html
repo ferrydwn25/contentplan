@@ -33,17 +33,17 @@
                     <button type="button" onclick="openNewBrandForm()" class="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer">+ Brand Baru</button>
                 </div>
                 <select id="global-brand-switcher" onchange="switchBrandWorkspace()" class="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm font-bold text-gray-900 outline-none focus:border-blue-500 cursor-pointer">
-                    <option value="ALL">🌐 All Brands (Global)</option>
+                    <option value="ALL">🌐 Semua Brand (Global)</option>
                 </select>
             </div>
         </div>
 
         <div class="flex-1 overflow-y-auto py-3 px-3 space-y-0.5">
-            <a onclick="navigate('swipe')" id="nav-swipe" class="nav-item bg-gray-900 text-white hover:bg-gray-800 hover:text-white font-bold mb-2"><i class="ph-fill ph-sparkle text-lg"></i> Swipe (Batch AI)</a>
+            <a onclick="navigate('swipe')" id="nav-swipe" class="nav-item mb-2"><i class="ph-fill ph-sparkle text-lg"></i> Swipe (Batch AI)</a>
             <a onclick="navigate('calendar')" id="nav-calendar" class="nav-item nav-active"><i class="ph ph-calendar-blank text-lg"></i> Kalender</a>
             <a onclick="navigate('feeds')" id="nav-feeds" class="nav-item"><i class="ph ph-squares-four text-lg"></i> Feeds & Grid</a>
             <a onclick="openNewComposerPost()" id="nav-composer" class="nav-item"><i class="ph ph-magic-wand text-lg"></i> Buat Post</a>
-            <a onclick="navigate('brandcontext')" id="nav-brandcontext" class="nav-item"><i class="ph ph-brain text-lg"></i> Learning & Brand DNA</a>
+            <a onclick="navigate('brandcontext')" id="nav-brandcontext" class="nav-item"><i class="ph ph-brain text-lg"></i> <span>Learning &amp; Brand DNA</span></a>
             <a onclick="navigate('inbox')" id="nav-inbox" class="nav-item flex justify-between">
                 <span class="flex items-center gap-3"><i class="ph ph-chat-circle-text text-lg"></i> Balasan</span>
                 <span id="inbox-badge" class="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full hidden">0</span>
@@ -63,7 +63,10 @@
         <div class="p-4 border-t border-gray-100 bg-gray-50/70">
             <div class="flex items-center justify-between text-xs">
                 <span class="font-bold text-gray-700 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-green-500" id="sync-status-dot"></span> <span id="sync-status-text">Vercel Edge Live</span></span>
-                <span class="text-gray-400 font-mono">v3.5</span>
+                <span class="flex items-center gap-2">
+                    <button type="button" id="sync-retry-btn" onclick="bootstrapApp()" class="hidden text-[11px] font-bold text-blue-600 hover:underline cursor-pointer">Coba lagi</button>
+                    <span class="text-gray-400 font-mono">v3.5</span>
+                </span>
             </div>
         </div>
     </aside>
@@ -75,7 +78,7 @@
                 <button type="button" onclick="toggleMenu()" class="md:hidden text-gray-700 bg-gray-100 p-2 rounded-xl text-xl"><i class="ph ph-list"></i></button>
                 <div class="flex items-center gap-2 text-xs md:text-sm text-gray-500">
                     <i class="ph ph-house"></i> <span>/</span>
-                    <span id="breadcrumb-brand" class="font-bold text-gray-800">All Brands</span>
+                    <span id="breadcrumb-brand" class="font-bold text-gray-800">Semua Brand</span>
                     <span>/</span>
                     <span id="header-title" class="font-bold text-blue-600">Kalender</span>
                 </div>
@@ -135,7 +138,7 @@
                         <label class="apple-label" for="login-password">Password</label>
                         <input id="login-password" class="apple-input mb-4" type="password" autocomplete="current-password" required>
                         <p id="login-error" class="hidden text-sm text-red-600 mb-3"></p>
-                        <button class="apple-btn w-full py-2.5" type="submit">Masuk</button>
+                        <button id="login-submit-btn" class="apple-btn w-full py-2.5" type="submit">Masuk</button>
                     </form>
                 </div>
             </div>
@@ -151,8 +154,8 @@
                             <button type="button" onclick="changeCalMonth(1)" class="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center"><i class="ph ph-caret-right"></i></button>
                         </div>
                     </div>
-                    <button type="button" onclick="navigate('settings')" class="apple-btn-secondary px-4 py-2 text-xs flex items-center gap-2">
-                        <i class="ph ph-clock"></i> Atur Slot Posting
+                    <button type="button" onclick="goToSlotSettings()" class="apple-btn-secondary px-4 py-2 text-xs flex items-center gap-2">
+                        <i class="ph ph-clock"></i> Kelola Slot di Pengaturan
                     </button>
                 </div>
 
@@ -161,6 +164,17 @@
                         <div>Senin</div><div>Selasa</div><div>Rabu</div><div>Kamis</div><div>Jumat</div><div>Sabtu</div><div>Minggu</div>
                     </div>
                     <div id="calendar-grid" class="grid grid-cols-7 bg-white"></div>
+                </div>
+
+                <!-- Grup A (2026-11-29): empty state Kalender — sebelumnya
+                     kalender kosong tampil diam saja tanpa penjelasan.
+                     Ditampilkan oleh renderCalendar() bila bulan ini tidak
+                     ada satu pun post terjadwal; CTA membuka Buat Post. -->
+                <div id="cal-empty-state" class="hidden apple-card p-6 text-center">
+                    <i class="ph ph-calendar-blank text-4xl text-gray-300 mb-2"></i>
+                    <h4 class="font-bold text-base text-gray-900">Belum ada post terjadwal</h4>
+                    <p id="cal-empty-text" class="text-xs text-gray-500 mt-1">Belum ada post terjadwal di bulan ini.</p>
+                    <button type="button" onclick="openNewComposerPost()" class="apple-btn mt-4 px-5 py-2.5 text-xs">+ Buat Post</button>
                 </div>
             </div>
 
@@ -222,7 +236,7 @@
                                 <button type="button" onclick="resetFeedOrder()" class="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer">Reset</button>
                             </div>
                         </div>
-                        <p class="text-[11px] text-gray-400 leading-relaxed">Seret kartu (desktop) atau pakai ↑/↓ dalam Mode susun. Tekan "Simpan urutan" untuk menyimpan ke Sheets per brand + platform; urutan tersimpan dimuat lagi saat buka aplikasi. Bila brand "All Brands" dan post yang tampil hanya dari satu brand, urutan disimpan untuk brand itu.</p>
+                        <p class="text-[11px] text-gray-400 leading-relaxed">Seret kartu (desktop) atau pakai ↑/↓ dalam Mode susun. Tekan "Simpan urutan" untuk menyimpan ke Sheets per brand + platform; urutan tersimpan dimuat lagi saat buka aplikasi. Bila brand "Semua Brand" dan post yang tampil hanya dari satu brand, urutan disimpan untuk brand itu.</p>
                         <div id="feed-order-list" class="space-y-1.5"></div>
                     </aside>
                     <div class="flex justify-center">
@@ -243,7 +257,7 @@
                 <div class="apple-card p-6 md:p-10 text-center">
                     <div class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl text-gray-800"><i class="ph ph-magic-wand"></i></div>
                     <h2 class="text-2xl md:text-3xl font-extrabold text-gray-900 mb-2">Mau bikin konten apa?</h2>
-                    <p class="text-sm text-gray-500 max-w-lg mx-auto mb-4">Sistem meracik batch konten otomatis berdasarkan <strong>Mood, Guidelines, dan Gaya Narasi</strong> di menu Learning & Brand DNA (tanpa perlu API Key).</p>
+                    <p class="text-sm text-gray-500 max-w-lg mx-auto mb-4">Sistem meracik batch konten otomatis berdasarkan <strong>Suasana, Panduan, dan Gaya Narasi</strong> di menu Learning & Brand DNA (tanpa perlu API Key).</p>
                     <div class="mb-6">
                         <span id="swipe-dna-indicator" class="inline-flex items-center gap-1.5 text-xs font-bold bg-indigo-50 text-indigo-700 px-3.5 py-1.5 rounded-full border border-indigo-100">
                             <i class="ph-fill ph-brain"></i> Brand DNA Aktif
@@ -251,7 +265,7 @@
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-2xl mx-auto mb-8 text-left bg-gray-50 p-4 rounded-2xl border border-gray-100">
-                        <div><label class="apple-label">Target Brand</label><select id="swipe-brand" onchange="updateSwipeDNAIndicator()" class="apple-input bg-white font-bold"></select></div>
+                        <div><label class="apple-label">Target Brand</label><select id="swipe-brand" onchange="updateSwipeDNAIndicator(); renderSwipeBatchHistory()" class="apple-input bg-white font-bold"></select></div>
                         <div>
                             <label class="apple-label">Platform</label>
                             <select id="swipe-platform" class="apple-input bg-white font-bold">
@@ -281,6 +295,10 @@
                     </div>
 
                     <button type="button" onclick="executeBatchGenerate()" id="btn-buat-batch" class="bg-gray-900 hover:bg-black text-white font-bold px-10 py-3.5 rounded-full text-sm transition shadow-lg cursor-pointer">Buat batch</button>
+
+                    <!-- Riwayat batch Swipe (2026-11-29, Grup B bug #3): diisi
+                         renderSwipeBatchHistory() dari localStorage per brand. -->
+                    <div id="swipe-batch-history" class="mt-8 text-left max-w-2xl mx-auto"></div>
                 </div>
             </div>
 
@@ -309,7 +327,7 @@
                             <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-700"><i class="ph-fill ph-sparkle"></i> Bikin dari ide — Ceritain post yang kamu mau...</div>
                             <div class="flex gap-2">
                                 <input type="text" id="comp-ai-prompt" class="apple-input bg-white text-xs py-2" placeholder="Contoh: Part 6 Bacon terjebak di ruang server...">
-                                <button type="button" onclick="runComposerAI()" id="btn-comp-ai" class="bg-gray-900 text-white px-3.5 py-2 rounded-lg text-xs font-bold hover:bg-black cursor-pointer">Generate</button>
+                                <button type="button" onclick="runComposerAI()" id="btn-comp-ai" class="bg-gray-900 text-white px-3.5 py-2 rounded-lg text-xs font-bold hover:bg-black cursor-pointer">Buat</button>
                             </div>
                         </div>
 
@@ -341,6 +359,7 @@
                                 <label class="apple-label">Status (Pilih Ready untuk Auto-Publish)</label>
                                 <select id="comp-status" class="apple-input text-xs font-bold">
                                     <option value="Idea">Idea</option>
+                                    <option value="Draft">Draft</option>
                                     <option value="Planned">Planned</option>
                                     <option value="Production">Production</option>
                                     <option value="Ready" selected>Ready (Auto-Publish Cron)</option>
@@ -374,7 +393,7 @@
 
                     <div class="lg:col-span-4 flex flex-col items-center">
                         <div class="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                            <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> Live Mobile Preview
+                            <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> Pratinjau HP Langsung
                         </div>
                         <div class="phone-mockup flex flex-col justify-between text-white" id="prev-phone">
                             <div class="phone-notch"></div>
@@ -383,10 +402,10 @@
                                  dan tombol Subscribe/Nav dibedakan per platform
                                  oleh updateLivePreview() di composer.js. -->
                             <div id="prev-video" class="absolute inset-0 flex flex-col justify-between">
-                                <img id="prev-bg-img" src="" class="absolute inset-0 w-full h-full object-cover hidden">
+                                <img id="prev-bg-img" src="" onerror="prevThumbFailed(this)" class="absolute inset-0 w-full h-full object-cover hidden">
                                 <div id="prev-empty-media" class="absolute inset-0 flex flex-col items-center justify-center text-gray-500 bg-gray-900 p-6 text-center">
                                     <i class="ph ph-image text-4xl mb-2"></i>
-                                    <p class="text-xs">Tambah foto atau pilih dari Perpustakaan Aset</p>
+                                    <p class="text-xs" id="prev-empty-media-text">Tambah foto atau pilih dari Perpustakaan Aset</p>
                                 </div>
                                 <div id="prev-gradient" class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/40 pointer-events-none"></div>
                                 <div id="prev-topbar" class="relative z-10 pt-8 px-4 flex justify-between items-center text-xs font-bold">
@@ -406,9 +425,9 @@
                                             <p class="text-[11px] text-gray-300 line-clamp-3" id="prev-caption">Caption postingan...</p>
                                         </div>
                                         <div id="prev-rail" class="flex flex-col items-center gap-4 text-center pb-2">
-                                            <div><i class="ph-fill ph-heart text-2xl"></i><span class="text-[10px] block">12K</span></div>
-                                            <div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">342</span></div>
-                                            <div><i class="ph-fill ph-share-fat text-2xl"></i><span class="text-[10px] block">Share</span></div>
+                                            <div><i class="ph-fill ph-heart text-2xl"></i><span class="text-[10px] block">0</span></div>
+                                            <div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">0</span></div>
+                                            <div><i class="ph-fill ph-share-fat text-2xl"></i><span class="text-[10px] block">Bagikan</span></div><div><span class="text-[9px] font-bold bg-white/25 px-1.5 py-0.5 rounded-full">Contoh</span></div>
                                         </div>
                                     </div>
                                     <div id="prev-reels-nav" class="hidden justify-around items-center py-2.5 border-t border-white/10 text-white">
@@ -435,7 +454,7 @@
                                         </div>
                                         <p class="font-bold text-[13px] text-gray-900 mt-1 leading-snug" id="prev-th-title">Judul / Hook konten...</p>
                                         <p class="text-xs text-gray-600 mt-1 leading-relaxed" id="prev-th-caption">Caption postingan...</p>
-                                        <img id="prev-th-img" src="" class="w-full max-h-44 object-cover rounded-xl mt-2 hidden">
+                                        <img id="prev-th-img" src="" onerror="this.classList.add('hidden')" class="w-full max-h-44 object-cover rounded-xl mt-2 hidden">
                                         <div class="flex items-center gap-4 text-gray-400 text-xs mt-3">
                                             <span>♥ —</span><span>💬 —</span><span>🔁 —</span><span>↗ —</span>
                                         </div>
@@ -658,7 +677,7 @@
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div>
                         <h2 class="text-2xl md:text-3xl font-extrabold text-gray-900">Learning & Brand DNA</h2>
-                        <p class="text-xs text-gray-500">Atur Mood, Guidelines, Gaya Narasi, dan Formula Hook agar Swipe & Buat Post meniru gaya tiap brand Anda.</p>
+                        <p class="text-xs text-gray-500">Atur Suasana, Panduan, Gaya Narasi, dan Formula Hook agar Swipe & Buat Post meniru gaya tiap brand Anda.</p>
                     </div>
                     <button type="button" onclick="openNewBrandForm()" class="bg-gray-900 hover:bg-black text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer">
                         <i class="ph ph-plus"></i> Tambah Brand Baru
@@ -671,7 +690,7 @@
             <div id="view-settings" class="view-section hidden max-w-5xl mx-auto space-y-6">
                 <h2 class="text-2xl md:text-3xl font-extrabold text-gray-900">Akun & brand</h2>
 
-                <div class="apple-card p-6 space-y-5">
+                <div class="apple-card p-6 space-y-5" id="slot-settings-card">
                     <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-gray-100 pb-4 gap-3">
                         <div>
                             <h3 class="text-lg font-bold text-gray-900">Slot posting</h3>
@@ -710,12 +729,12 @@
                 <div><label class="apple-label">Niche Utama</label><input type="text" id="bc-niche" class="apple-input" placeholder="Misal: Roblox Horror ARG"></div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label class="apple-label">Mood & Atmosfer</label><input type="text" id="bc-mood" class="apple-input" placeholder="Misal: Dark, tegang, misterius"></div>
+                <div><label class="apple-label">Suasana & Atmosfer</label><input type="text" id="bc-mood" class="apple-input" placeholder="Misal: Dark, tegang, misterius"></div>
                 <div><label class="apple-label">Tone of Voice</label><input type="text" id="bc-tone" class="apple-input" placeholder="Misal: Fast-paced, to the point"></div>
             </div>
             <div><label class="apple-label">Target Audience</label><input type="text" id="bc-audience" class="apple-input" placeholder="Misal: Gen-Z Gamers US & Global"></div>
             <div><label class="apple-label">Gaya Narasi (Struktur Storytelling)</label><textarea id="bc-narrative" rows="2" class="apple-input" placeholder="Misal: Hook 3 detik -> Masalah -> Plot Twist -> Cliffhanger"></textarea></div>
-            <div><label class="apple-label">Guidelines & Aturan Wajib (Hashtag, CTA, Pantangan)</label><textarea id="bc-guidelines" rows="2" class="apple-input" placeholder="Misal: Kalimat pendek. Wajib pakai hashtag #BaconFiles"></textarea></div>
+            <div><label class="apple-label">Panduan & Aturan Wajib (Hashtag, CTA, Pantangan)</label><textarea id="bc-guidelines" rows="2" class="apple-input" placeholder="Misal: Kalimat pendek. Wajib pakai hashtag #BaconFiles"></textarea></div>
             <div><label class="apple-label">Formula Hook Andalan (1 baris per template, gunakan {topic} / {num})</label><textarea id="bc-hooks" rows="3" class="apple-input font-mono text-xs" placeholder="Part {num}: Rahasia di balik {topic}&#10;Kenapa {topic} jarang diketahui orang?"></textarea></div>
             <div><label class="apple-label">Core Hook / Deskripsi Produk Utama</label><textarea id="bc-hook" rows="2" class="apple-input" placeholder="Jelaskan inti cerita atau produk utama brand ini..."></textarea></div>
 

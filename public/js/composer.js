@@ -5,20 +5,66 @@
         function renderComposerQueue() {
             const container = document.getElementById('composer-queue-list');
             if (!container) return;
-            const list = getFilteredContents().filter(c => c.content_status !== 'Published');
+            /* Grup A: antrean memakai post ternormalisasi (core.js) — status
+             * tampil = status Sheet yang sebenarnya (sebelumnya status
+             * tidak ditampilkan sama sekali di antrean), tanggal tampil =
+             * scheduled_date Sheet yang sebenarnya, dan post tanpa tanggal
+             * tampil sebagai 'Belum dijadwalkan' (sebelumnya tampil
+             * harfiah 'undefined'). Post contoh diberi badge 'Contoh'. */
+            const list = getNormalizedContents().filter(c => c.content_status !== 'Published');
             container.innerHTML = list.length === 0 ? `<p class="text-xs text-gray-400 text-center py-6">Antrean kosong.</p>` : '';
             list.forEach(c => {
-                const tClean = cleanTimeStr(c.scheduled_time, '');
                 container.innerHTML += `
                     <div class="p-3 rounded-xl border border-gray-100 hover:border-blue-400 bg-gray-50 flex items-start justify-between gap-2 group">
                         <div onclick="editPostInComposer('${c.content_id}')" class="flex-1 min-w-0 cursor-pointer">
-                            <div class="flex justify-between text-[10px] font-bold text-gray-400 mb-1"><span>${esc(c.platform)}</span><span>${esc(String(c.scheduled_date).split('T')[0])} ${esc(tClean)}</span></div>
+                            <div class="flex justify-between text-[10px] font-bold text-gray-400 mb-1"><span>${esc(c.platform)}${isSampleContent(c) ? ' <span class="bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">Contoh</span>' : ''}</span><span>${esc(c.scheduleLabel)}</span></div>
                             <p class="text-xs font-bold text-gray-900 line-clamp-2">${esc(c.content_title)}</p>
+                            <div class="flex gap-1 mt-1.5"><span class="text-[9px] font-bold ${c.content_status === 'Ready' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'} px-1.5 py-0.5 rounded-full">${esc(c.content_status)}</span>${c.isExample ? '<span class="text-[9px] font-bold bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">Contoh</span>' : ''}</div>
                         </div>
                         <button type="button" onclick="deletePostById('${c.content_id}')" class="text-gray-400 hover:text-red-600 p-1 cursor-pointer" title="Hapus post"><i class="ph ph-trash text-sm"></i></button>
                     </div>
                 `;
             });
+        }
+
+        /* Grup D (29 Nov 2026) — Bug 7/8: deteksi post contoh + metrik pratinjau asli.
+         * Post contoh dikenali dari judul "Konten contoh ..." atau deskripsi
+         * "Data contoh dari setup awal ..." (kolom content_description di Sheets).
+         * Fungsi isSampleContent yang sama (definisi identik) juga ada di feeds.js
+         * supaya tiap file tetap benar bila dimuat sendiri. */
+        function isSampleContent(c) {
+            if (!c) return false;
+            const title = String(c.content_title || c.title || '');
+            const desc = String(c.content_description || c.description || '');
+            return title.indexOf('Konten contoh') === 0 || desc.indexOf('Data contoh dari setup awal') !== -1;
+        }
+
+        /* Metrik pratinjau ASLI untuk post yang sedang diedit: likes/komentar
+         * dari CONTENT_METRICS (Sheet), dicocokkan lewat content_id — pola yang
+         * sama dipakai analytics.js (anPlatformTopRows). Post baru / tanpa baris
+         * metrik -> null: rail menampilkan 0 + label "Contoh", dan TIDAK PERNAH
+         * angka hardcode. */
+        function previewRealMetrics() {
+            const idEl = document.getElementById('comp-id');
+            const id = idEl ? idEl.value : '';
+            if (!id) return null;
+            const row = (state.contentMetrics || []).find(m => String(m.content_id || '') === String(id));
+            if (!row) return null;
+            const likes = Number(row.likes);
+            const comments = Number(row.comments);
+            if (!Number.isFinite(likes) && !Number.isFinite(comments)) return null;
+            return { likes: Number.isFinite(likes) ? likes : 0, comments: Number.isFinite(comments) ? comments : 0 };
+        }
+
+        /* Thumbnail pratinjau gagal dimuat (mis. URL CDN bertanda tangan sudah
+         * kedaluwarsa): sembunyikan <img>, tampilkan placeholder + pesan yang
+         * menjelaskan penyebabnya. Dipanggil dari onerror #prev-bg-img di index.html. */
+        function prevThumbFailed(img) {
+            img.classList.add('hidden');
+            const emptyEl = document.getElementById('prev-empty-media');
+            if (emptyEl) emptyEl.classList.remove('hidden');
+            const txt = document.getElementById('prev-empty-media-text');
+            if (txt) txt.innerText = 'Thumbnail tidak dapat dimuat — URL gambar mungkin sudah kedaluwarsa. Unggah ulang gambarnya dari Perpustakaan Aset.';
         }
 
         function openNewComposerPost() {
@@ -56,12 +102,20 @@
             if (c.brand_name) document.getElementById('comp-brand').value = c.brand_name;
             document.getElementById('comp-platform').value = c.platform || "YouTube";
             document.getElementById('comp-pillar').value = c.content_pillar || "Edukasi";
-            document.getElementById('comp-status').value = c.content_status || "Ready";
+            /* Grup A: status form = status Sheet yang sebenarnya (normalisasi
+             * core.js; kosong -> 'Draft'). Sebelumnya fallback 'Ready'
+             * membuat post Draft/Idea tampak Ready begitu dibuka di form. */
+            document.getElementById('comp-status').value = normalizePost(c).content_status;
             document.getElementById('comp-title').value = c.content_title || "";
             document.getElementById('comp-caption').value = c.caption || "";
             document.getElementById('comp-thumb-url').value = c.thumbnail_url || "";
-            document.getElementById('comp-date').value = String(c.scheduled_date).split('T')[0];
-            document.getElementById('comp-time').value = cleanTimeStr(c.scheduled_time, "19:00");
+            /* Grup A: tanggal/jam form = nilai Sheet yang sebenarnya. Post
+             * tanpa tanggal -> form tanggal kosong (sebelumnya terisi
+             * harfiah 'undefined'); tanpa jam -> jam kosong (sebelumnya
+             * default 19:00 seolah sudah terjadwal jam itu). */
+            const _nc = normalizePost(c);
+            document.getElementById('comp-date').value = _nc.scheduled_date;
+            document.getElementById('comp-time').value = _nc.scheduled_time;
             updateLivePreview();
             navigate('composer');
         }
@@ -94,6 +148,14 @@
             const imgUrl = document.getElementById('comp-thumb-url').value.trim();
             const username = "@" + brand.replace(/\s+/g, '');
             const initial = brand.charAt(0).toUpperCase();
+            /* Bug 7: angka rail pratinjau = metrik ASLI post ini (bila ada di
+             * CONTENT_METRICS), kalau tidak ada -> 0 + label "Contoh". Angka
+             * hardcode "12K / 342" dihapus — jangan pernah tampilkan angka
+             * contoh seolah-olah metrik asli. */
+            const realMetrics = previewRealMetrics();
+            const railLikes = realMetrics ? realMetrics.likes.toLocaleString('id-ID') : '0';
+            const railComments = realMetrics ? realMetrics.comments.toLocaleString('id-ID') : '0';
+            const railSampleTag = realMetrics ? '' : '<div><span class="text-[9px] font-bold bg-white/25 backdrop-blur-sm px-1.5 py-0.5 rounded-full">Contoh</span></div>';
 
             const phone = document.getElementById('prev-phone');
             const videoEl = document.getElementById('prev-video');
@@ -120,8 +182,8 @@
 
             /* TikTok / YouTube Shorts / Instagram Reels: video fullscreen.
              * Ketiganya dibedakan: TikTok = tab "Mengikuti | Untuk Anda" +
-             * rail ♥/💬/Share; YouTube Shorts = badge merah "▶ Shorts" +
-             * rail 👍/👎/💬/Share + tombol Subscribe; Instagram Reels =
+             * rail ♥/💬/Bagikan; YouTube Shorts = badge merah "▶ Shorts" +
+             * rail 👍/👎/💬/Bagikan + tombol Subscribe; Instagram Reels =
              * badge gradien + rail ♥/💬/Kirim + bottom nav Reels. */
             if (phone) phone.classList.remove('prev-threads-mode');
             if (threadsEl) { threadsEl.classList.add('hidden'); threadsEl.classList.remove('flex'); }
@@ -139,7 +201,7 @@
                 tabs.classList.remove('hidden');
                 subscribe.classList.add('hidden');
                 reelsNav.classList.add('hidden'); reelsNav.classList.remove('flex');
-                rail.innerHTML = '<div><i class="ph-fill ph-heart text-2xl"></i><span class="text-[10px] block">12K</span></div><div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">342</span></div><div><i class="ph-fill ph-share-fat text-2xl"></i><span class="text-[10px] block">Share</span></div>';
+                rail.innerHTML = `<div><i class="ph-fill ph-heart text-2xl"></i><span class="text-[10px] block">${railLikes}</span></div><div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">${railComments}</span></div><div><i class="ph-fill ph-share-fat text-2xl"></i><span class="text-[10px] block">Bagikan</span></div>` + railSampleTag;
             } else if (platform === 'Instagram') {
                 badge.innerText = 'Instagram Reels';
                 badge.className = badgeBase + ' bg-gradient-to-r from-purple-600 via-pink-500 to-orange-400';
@@ -147,15 +209,20 @@
                 subscribe.classList.add('hidden');
                 reelsNav.classList.remove('hidden'); reelsNav.classList.add('flex');
                 document.getElementById('prev-reels-avatar').innerText = initial;
-                rail.innerHTML = '<div><i class="ph-fill ph-heart text-2xl"></i><span class="text-[10px] block">12K</span></div><div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">342</span></div><div><i class="ph-fill ph-paper-plane-tilt text-2xl"></i><span class="text-[10px] block">Kirim</span></div>';
+                rail.innerHTML = `<div><i class="ph-fill ph-heart text-2xl"></i><span class="text-[10px] block">${railLikes}</span></div><div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">${railComments}</span></div><div><i class="ph-fill ph-paper-plane-tilt text-2xl"></i><span class="text-[10px] block">Kirim</span></div>` + railSampleTag;
             } else { /* YouTube (default) */
                 badge.innerText = '▶ Shorts';
                 badge.className = badgeBase + ' bg-red-600';
                 tabs.classList.add('hidden');
                 subscribe.classList.remove('hidden');
                 reelsNav.classList.add('hidden'); reelsNav.classList.remove('flex');
-                rail.innerHTML = '<div><i class="ph-fill ph-thumbs-up text-2xl"></i><span class="text-[10px] block">12K</span></div><div><i class="ph-fill ph-thumbs-down text-2xl"></i><span class="text-[10px] block">Dislike</span></div><div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">342</span></div><div><i class="ph-fill ph-share-fat text-2xl"></i><span class="text-[10px] block">Share</span></div>';
+                rail.innerHTML = `<div><i class="ph-fill ph-thumbs-up text-2xl"></i><span class="text-[10px] block">${railLikes}</span></div><div><i class="ph-fill ph-thumbs-down text-2xl"></i><span class="text-[10px] block">Tidak suka</span></div><div><i class="ph-fill ph-chat-circle-dots text-2xl"></i><span class="text-[10px] block">${railComments}</span></div><div><i class="ph-fill ph-share-fat text-2xl"></i><span class="text-[10px] block">Bagikan</span></div>` + railSampleTag;
             }
+
+            /* Post contoh yang sedang diedit: tandai di badge platform pratinjau. */
+            const editingId = (document.getElementById('comp-id') || {}).value || '';
+            const editingPost = editingId ? state.contents.find(x => String(x.content_id) === String(editingId)) : null;
+            if (editingPost && isSampleContent(editingPost) && badge) badge.innerText = badge.innerText + ' \u2022 Contoh';
 
             document.getElementById('prev-avatar').innerText = initial;
             document.getElementById('prev-username').innerText = username;
@@ -168,6 +235,8 @@
                 imgEl.src = imgUrl;
                 imgEl.classList.remove('hidden');
                 emptyEl.classList.add('hidden');
+                const emptyTxt = document.getElementById('prev-empty-media-text');
+                if (emptyTxt) emptyTxt.innerText = 'Tambah foto atau pilih dari Perpustakaan Aset';
             } else {
                 imgEl.classList.add('hidden');
                 emptyEl.classList.remove('hidden');
@@ -185,7 +254,7 @@
                 brandName: document.getElementById('comp-brand').value,
                 platform: document.getElementById('comp-platform').value
             });
-            btn.innerText = "Generate";
+            btn.innerText = "Buat";
             btn.disabled = false;
             if (res.success) {
                 document.getElementById('comp-title').value = res.title;

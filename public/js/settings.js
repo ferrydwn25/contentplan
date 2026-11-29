@@ -2,6 +2,24 @@
 // Dipecah dari public/index.html baris 1551-1581, dipindah VERBATIM tanpa perubahan
 // nama fungsi, id elemen, urutan, atau endpoint. Script klasik (bukan ES module)
 // supaya fungsi global tetap bisa dipanggil inline onclick di index.html.
+        /* 2026-11-29 (Grup B, bug #10): tombol di Kalender dulu berlabel
+         * "Atur Slot Posting" padahal hanya navigate('settings') — tanpa
+         * dialog pengaturan apa pun. Sekarang labelnya jujur ("Kelola Slot
+         * di Pengaturan", lihat index.html) dan fungsi ini mendaratkan
+         * pengguna langsung di kartu slot halaman Pengaturan. TIDAK ada
+         * dialog pengaturan slot baru — yang dibuka tetap matriks slot
+         * yang sudah ada. */
+        function goToSlotSettings() {
+            navigate('settings');
+            /* navigate() me-render view Pengaturan secara sinkron, tapi
+             * scroll dilakukan setelah paint supaya anchor sudah ada dan
+             * scrollTop=0 dari navigate() tidak menimpa. */
+            requestAnimationFrame(() => {
+                const el = document.getElementById('slot-settings-card');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+        }
+
         function renderSlotMatrix() {
             const tbody = document.getElementById('slot-matrix-body');
             if (!tbody) return;

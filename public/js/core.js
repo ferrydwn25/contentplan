@@ -61,17 +61,28 @@
             }
         }
 
-        async function apiGet(endpoint) {
+        /* BUG 5 (2026-11-29): apiGet dulu memanggil fetch() TANPA timeout —
+         * kalau GAS cold-start / jaringan macet, promise tidak pernah settle
+         * dan indikator "Syncing Sheets..." menggantung selamanya. timeoutMs
+         * (opsional) membatalkan fetch lewat AbortController; hasilnya
+         * { success:false, error:'timeout' } supaya pemanggil bisa
+         * menampilkan status gagal + tombol coba lagi. */
+        async function apiGet(endpoint, timeoutMs = 0) {
+            const controller = timeoutMs > 0 ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
             try {
                 /* LOGIN: kirim session_token di setiap panggilan. */
                 const token = getSessionToken();
                 const url = token
                     ? `/api/gas-proxy?api=${encodeURIComponent(endpoint)}&session_token=${encodeURIComponent(token)}`
                     : `/api/gas-proxy?api=${encodeURIComponent(endpoint)}`;
-                const res = await fetch(url);
+                const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
                 return await safeJsonResponse(res);
             } catch (err) {
+                if (err && err.name === 'AbortError') return { success: false, error: 'timeout' };
                 return { success: false, error: err.message };
+            } finally {
+                if (timer) clearTimeout(timer);
             }
         }
 
@@ -184,21 +195,51 @@
             else { showLogin(); }
         });
 
-        async function bootstrapApp() {
+        /* BUG 5 (2026-11-29): status sinkronisasi Sheets di footer sidebar.
+         * Timeout 30 detik — lebih lama dari cold-start GAS yang wajar, tapi
+         * tetap berakhir: sukses/gagal/timeout/throw SEMUA keluar dari status
+         * "menyinkronkan" (try/finally), tidak ada lagi jalur yang menggantung.
+         * Label Bahasa Indonesia; saat gagal, tombol "Coba lagi" muncul. */
+        const SYNC_TIMEOUT_MS = 30000;
+        let _bootstrapInFlight = false;
+
+        function setSyncStatus(stateName, detailText) {
             const dot = document.getElementById('sync-status-dot');
             const statusText = document.getElementById('sync-status-text');
-            if (statusText) statusText.innerText = "Syncing Sheets...";
-
-            const res = await apiGet('bootstrap');
-            if (!res.success) {
-                if (dot) dot.className = "w-2 h-2 rounded-full bg-amber-500";
-                if (statusText) statusText.innerText = "GAS Offline / Cek ENV";
-                refreshAllViews();
-                return;
+            const retryBtn = document.getElementById('sync-retry-btn');
+            if (stateName === 'syncing') {
+                if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-500 sync-pulse';
+                if (statusText) statusText.innerText = 'Menyinkronkan Sheets...';
+                if (retryBtn) retryBtn.classList.add('hidden');
+            } else if (stateName === 'done') {
+                if (dot) dot.className = 'w-2 h-2 rounded-full bg-green-500';
+                if (statusText) statusText.innerText = 'Sinkron selesai';
+                if (retryBtn) retryBtn.classList.add('hidden');
+            } else { /* 'error' */
+                if (dot) dot.className = 'w-2 h-2 rounded-full bg-red-500';
+                if (statusText) statusText.innerText = detailText || 'Gagal menyinkronkan';
+                if (retryBtn) retryBtn.classList.remove('hidden');
             }
+        }
 
-            if (dot) dot.className = "w-2 h-2 rounded-full bg-green-500";
-            if (statusText) statusText.innerText = "Vercel Edge Live";
+        async function bootstrapApp() {
+            /* Tombol Sync di header + aksi slot memanggil ini; jangan tumpuk
+             * dua bootstrap — panggilan kedua akan me-reset indikator ke
+             * "menyinkronkan" padahal yang pertama belum selesai. */
+            if (_bootstrapInFlight) return;
+            _bootstrapInFlight = true;
+            setSyncStatus('syncing');
+            try {
+                const res = await apiGet('bootstrap', SYNC_TIMEOUT_MS);
+                if (!res.success) {
+                    setSyncStatus('error', res.error === 'timeout'
+                        ? 'Waktu habis — coba lagi'
+                        : 'Gagal menyinkronkan — coba lagi');
+                    refreshAllViews();
+                    return;
+                }
+
+                setSyncStatus('done');
 
             state.brands = res.brands || [];
             state.slots = res.slots || [];
@@ -232,17 +273,30 @@
                 fetchLivePlatformFeeds(false);
                 fetchLiveAnalytics(false);
             }
+            } catch (e) {
+                /* Throw di tengah bootstrap (mis. render/populate) dulu
+                 * membiarkan indikator menggantung di "Syncing...". */
+                console.error('bootstrap gagal:', e);
+                setSyncStatus('error', 'Gagal menyinkronkan — coba lagi');
+                try { refreshAllViews(); } catch (e2) { /* abaikan */ }
+            } finally {
+                _bootstrapInFlight = false;
+            }
         }
 
         function navigate(viewName) {
+            /* 2026-11-29 (Grup B): 'swipe' DULU dikecualikan dari hapus/tambah
+             * nav-active — ditambah class gelap permanen di nav-swipe pada
+             * index.html, menu Swipe selalu tampak aktif di semua halaman.
+             * Sekarang semua view diperlakukan sama. */
             ALL_VIEWS.forEach(v => {
                 const nav = document.getElementById('nav-' + v);
-                if (nav && v !== 'swipe') nav.classList.remove('nav-active');
+                if (nav) nav.classList.remove('nav-active');
                 const view = document.getElementById('view-' + v);
                 if (view) view.classList.add('hidden');
             });
             const activeNav = document.getElementById('nav-' + viewName);
-            if (activeNav && viewName !== 'swipe') activeNav.classList.add('nav-active');
+            if (activeNav) activeNav.classList.add('nav-active');
             const targetView = document.getElementById('view-' + viewName);
             if (targetView) targetView.classList.remove('hidden');
 
@@ -275,7 +329,7 @@
             ids.forEach(id => {
                 const el = document.getElementById(id);
                 if (!el) return;
-                el.innerHTML = id === 'global-brand-switcher' ? '<option value="ALL">🌐 All Brands</option>' : '';
+                el.innerHTML = id === 'global-brand-switcher' ? '<option value="ALL">🌐 Semua Brand</option>' : '';
                 state.brands.forEach(b => {
                     el.innerHTML += `<option value="${esc(b.brand_name)}">${esc(b.brand_name)}</option>`;
                 });
@@ -285,7 +339,7 @@
 
         function switchBrandWorkspace() {
             state.activeBrand = document.getElementById('global-brand-switcher').value;
-            document.getElementById('breadcrumb-brand').innerText = state.activeBrand === 'ALL' ? 'All Brands' : state.activeBrand;
+            document.getElementById('breadcrumb-brand').innerText = state.activeBrand === 'ALL' ? 'Semua Brand' : state.activeBrand;
             if (state.activeBrand !== 'ALL') {
                 ['swipe-brand', 'slot-brand-filter', 'comp-brand'].forEach(id => {
                     const el = document.getElementById(id);
@@ -305,11 +359,71 @@
             return state.activeBrand === 'ALL' ? state.contents : state.contents.filter(c => c.brand_name === state.activeBrand);
         }
 
+        /* Grup A (2026-11-29) — SATU model post ternormalisasi, dipakai
+         * Kalender + Buat Post (antrean) + Feeds & Grid. Sebelumnya tiap
+         * view membaca field mentah Sheet dengan fallback berbeda:
+         * kalender memakai String(c.scheduled_date).startsWith(...) jadi
+         * post tanpa tanggal tidak pernah muncul; antrean menampilkan
+         * String(undefined) sebagai tanggal dan tidak menampilkan status
+         * sama sekali; Feeds memakai cleanTimeStr(..., '19:00') sehingga
+         * post tanpa jam tampak terjadwal jam 19:00, dan status kosong
+         * jadi 'Planned'. Akibatnya satu post yang sama terlihat beda
+         * di tiap halaman. Aturan model ini:
+         * - content_status: hanya nilai yang dikenal; kosong/tak dikenal
+         *   -> 'Draft' (sama seperti default GAS getDashboardData).
+         * - scheduled_date: hanya YYYY-MM-DD yang valid; kosong/tidak
+         *   valid -> '' (TIDAK PERNAH 'undefined', TIDAK PERNAH tanggal
+         *   turunan dari slot). isScheduled false bila kosong.
+         * - scheduled_time: hanya HH:MM yang ada di Sheet; kosong ->
+         *   '' (TIDAK PERNAH default 19:00 — jam itu hanya default
+         *   form post BARU, bukan jadwal post yang sudah ada).
+         * - isExample: content_description mengandung 'Data contoh dari
+         *   setup awal' -> badge 'Contoh', supaya data contoh tidak
+         *   tampil sebagai data nyata.
+         * - scheduleLabel: 'Belum dijadwalkan' bila belum ada tanggal.
+         * state.contents tetap mentah (yang dipakai simpan/edit/hapus);
+         * normalisasi hanya untuk TAMPILAN, lewat getNormalizedContents(). */
+        const POST_STATUSES = ['Idea', 'Draft', 'Planned', 'Production', 'Ready', 'Published'];
+        function isExamplePost(c) {
+            const desc = String((c && (c.content_description || c.description)) || '');
+            return desc.indexOf('Data contoh dari setup awal') !== -1;
+        }
+        function normalizePost(c) {
+            const raw = c || {};
+            const statusRaw = String(raw.content_status || '').trim();
+            const content_status = POST_STATUSES.indexOf(statusRaw) !== -1 ? statusRaw : 'Draft';
+            let scheduled_date = '';
+            const dRaw = String(raw.scheduled_date || '').trim();
+            const dMatch = dRaw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (dMatch) {
+                const dt = new Date(Number(dMatch[1]), Number(dMatch[2]) - 1, Number(dMatch[3]));
+                if (dt.getFullYear() === Number(dMatch[1]) && dt.getMonth() === Number(dMatch[2]) - 1 && dt.getDate() === Number(dMatch[3])) {
+                    scheduled_date = dMatch[1] + '-' + dMatch[2] + '-' + dMatch[3];
+                }
+            }
+            const scheduled_time = cleanTimeStr(raw.scheduled_time, '');
+            const isExample = isExamplePost(raw);
+            const n = Object.assign({}, raw, {
+                content_status: content_status,
+                scheduled_date: scheduled_date,
+                scheduled_time: scheduled_time,
+                isExample: isExample,
+                isScheduled: scheduled_date !== ''
+            });
+            n.scheduleLabel = n.isScheduled
+                ? (scheduled_date + (scheduled_time ? ' ' + scheduled_time : ''))
+                : 'Belum dijadwalkan';
+            return n;
+        }
+        function getNormalizedContents() {
+            return getFilteredContents().map(normalizePost);
+        }
+
         /* Render per view — dipakai refreshAllViews() + navigate(). */
         const VIEW_RENDERERS = {
             calendar: () => renderCalendar(),
             feeds: () => renderFeedsView(),
-            swipe: () => updateSwipeDNAIndicator(),
+            swipe: () => { updateSwipeDNAIndicator(); if (typeof renderSwipeBatchHistory === 'function') renderSwipeBatchHistory(); },
             composer: () => { renderComposerQueue(); updateLivePreview(); },
             inbox: () => renderUnifiedInbox(),
             analytics: () => renderAnalyticsDashboard(),

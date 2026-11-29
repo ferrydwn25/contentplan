@@ -55,15 +55,21 @@
             const startOffset = firstDay === 0 ? 6 : firstDay - 1;
             const daysInMonth = new Date(state.calYear, state.calMonth + 1, 0).getDate();
 
-            const filteredContents = getFilteredContents();
+            /* Grup A: baca post ternormalisasi (core.js) — status &
+             * tanggal dari Sheet apa adanya; post tanpa scheduled_date
+             * tidak muncul di tanggal mana pun (bukan ditempel ke slot). */
+            const filteredContents = getNormalizedContents();
             const todayStr = localDateStr(new Date());
             const statusCls = { 'Ready': 'cal-event-ready', 'Idea': 'cal-event-idea', 'Draft': 'cal-event-idea', 'Published': 'cal-event-published' };
 
             for (let i = 0; i < startOffset; i++) grid.innerHTML += `<div class="cal-cell bg-gray-50/50"></div>`;
 
+            let monthScheduledCount = 0;
+
             for (let day = 1; day <= daysInMonth; day++) {
                 const fullDate = `${state.calYear}-${String(state.calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                const dayContents = filteredContents.filter(c => String(c.scheduled_date).startsWith(fullDate));
+                const dayContents = filteredContents.filter(c => c.isScheduled && c.scheduled_date === fullDate);
+                monthScheduledCount += dayContents.length;
                 const isToday = fullDate === todayStr;
                 let htmlEvents = '';
 
@@ -72,7 +78,7 @@
                     htmlEvents += `
                         <div class="cal-event ${statusCls[c.content_status] || ''} ${platformCalClass(c.platform)} flex items-center justify-between gap-1 group">
                             <span class="cal-dot"></span>
-                            <span onclick="editPostInComposer('${c.content_id}')" class="truncate flex-1">${tClean ? esc(tClean) + ' · ' : ''}${esc(c.content_title)}</span>
+                            <span onclick="editPostInComposer('${c.content_id}')" class="truncate flex-1">${tClean ? esc(tClean) + ' · ' : ''}${esc(c.content_title)}</span>${c.isExample ? '<span class="text-[9px] font-bold bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full shrink-0">Contoh</span>' : ''}
                             <button type="button" onclick="event.stopPropagation(); deletePostById('${c.content_id}')" class="opacity-60 hover:opacity-100 text-red-600 font-bold px-1 cursor-pointer" title="Hapus jadwal">×</button>
                         </div>
                     `;
@@ -83,6 +89,25 @@
                  * belum ada slot yang terisi, sel dibiarkan kosong. */
 
                 grid.innerHTML += `<div class="cal-cell${isToday ? ' cal-today' : ''}"><div class="text-xs font-bold ${isToday ? 'text-blue-700' : 'text-gray-800'} mb-1">${day}${isToday ? ' <span class="text-[9px] bg-blue-600 text-white px-1.5 py-0.5 rounded-full align-middle">Hari ini</span>' : ''}</div>${htmlEvents}</div>`;
+            }
+
+            /* Grup A — empty state: kalender sebelumnya diam saja saat
+             * kosong (grid sel kosong tanpa penjelasan). Tampilkan panel
+             * di bawah grid + CTA ke Buat Post bila bulan ini tidak ada
+             * satu pun post terjadwal. Post yang belum dijadwalkan TIDAK
+             * dihitung sebagai terjadwal. */
+            const calEmptyEl = document.getElementById('cal-empty-state');
+            if (calEmptyEl) {
+                if (monthScheduledCount === 0) {
+                    const unscheduled = filteredContents.filter(c => !c.isScheduled && c.content_status !== 'Published').length;
+                    const calEmptyText = document.getElementById('cal-empty-text');
+                    if (calEmptyText) calEmptyText.innerText = unscheduled > 0
+                        ? `Belum ada post terjadwal di bulan ini. Ada ${unscheduled} post yang belum dijadwalkan — atur tanggalnya di Buat Post.`
+                        : 'Belum ada post terjadwal di bulan ini.';
+                    calEmptyEl.classList.remove('hidden');
+                } else {
+                    calEmptyEl.classList.add('hidden');
+                }
             }
         }
 
