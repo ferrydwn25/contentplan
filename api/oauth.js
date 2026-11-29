@@ -112,6 +112,10 @@ export default async function handler(req, res) {
       // Username TIDAK BOLEH dikarang dari nama brand — harus diisi dari API
       // platform di bawah. Bila pengambilannya gagal, connect harus gagal.
       let username = "";
+      // Batas kedaluwarsa token yang disimpan. Default 60 hari (dipakai
+      // YouTube/TikTok/Instagram seperti sebelumnya); cabang Threads
+      // menimpanya dengan expires_in ASLI dari th_exchange_token.
+      let expiresAtMs = Date.now() + 60 * 24 * 3600 * 1000;
 
       // A. YOUTUBE TOKEN EXCHANGE
       if (p === "YouTube") {
@@ -186,7 +190,22 @@ export default async function handler(req, res) {
         });
         const tokenData = await tokenRes.json();
         if (tokenData.error_message) throw new Error(tokenData.error_message);
-        accessToken = tokenData.access_token;
+
+        // Token dari authorization_code HANYA berumur 1 jam (short-lived).
+        // WAJIB ditukar ke long-lived (60 hari) via th_exchange_token —
+        // tanpa ini token mati ~1 jam setelah connect padahal expires_at
+        // mengklaim 60 hari (bug status Threads basi 29 Nov 2026: /me
+        // masih OK 28 menit pasca-reconnect, social-sync gagal 83 menit
+        // kemudian dengan "Session has expired on 29-Nov-26 04:00 PST").
+        const llRes = await fetch(
+          `https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=${encodeURIComponent(clientSecret)}&access_token=${encodeURIComponent(accessToken)}`
+        );
+        const llData = await llRes.json();
+        if (!llRes.ok || llData.error || !llData.access_token) {
+          throw new Error(llData.error?.message || llData.error_message || "Gagal_menukar_token_Threads_jangka_panjang");
+        }
+        accessToken = llData.access_token;
+        if (llData.expires_in) expiresAtMs = Date.now() + Number(llData.expires_in) * 1000;
 
         // Ambil username ASLI dari API Threads — wajib berhasil. Sebelumnya
         // username dikarang dari nama brand ("@ferry_threads"), padahal
@@ -261,7 +280,7 @@ export default async function handler(req, res) {
             username: username,
             access_token: accessToken,
             refresh_token: refreshToken,
-            expires_at: new Date(Date.now() + 60 * 24 * 3600 * 1000).toISOString()
+            expires_at: new Date(expiresAtMs).toISOString()
           }
         })
       });

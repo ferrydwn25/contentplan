@@ -20,7 +20,10 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
  * lalu simpan token baru ke Google Sheets agar tetap aktif.
  */
 async function ensureFreshToken(conn, GAS_URL, API_SECRET) {
-  if (!conn.refresh_token) return conn.access_token;
+  // Threads TIDAK PUNYA refresh_token (refresh memakai access_token yang
+  // masih berlaku). Early-return di sini membuat cabang refresh Threads
+  // di bawah TIDAK PERNAH berjalan — token mati tidak pernah diperbarui.
+  if (!conn.refresh_token && conn.platform !== "Threads") return conn.access_token;
 
   try {
     if (conn.platform === "YouTube" && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
@@ -89,6 +92,10 @@ async function ensureFreshToken(conn, GAS_URL, API_SECRET) {
         const j = await r.json();
         if (j.access_token) {
           conn.access_token = j.access_token;
+          // Simpan juga expires_at BARU dari expires_in respons refresh —
+          // kalau tidak, expires_at lama (sudah lewat) membuat refresh
+          // dicoba ulang di setiap panggilan social-sync.
+          if (j.expires_in) conn.expires_at = new Date(Date.now() + j.expires_in * 1000).toISOString();
           fetchWithTimeout(GAS_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
