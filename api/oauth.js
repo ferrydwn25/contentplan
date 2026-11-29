@@ -14,6 +14,10 @@
  *   penyimpanan server-side (mis. cookie terenkripsi / KV store); lihat README.
  * - Token hasil tukar-menukar HANYA dikirim ke GAS lewat server-side
  *   (dengan GAS_API_SECRET) dan tidak pernah dikembalikan ke browser.
+ * - Username yang disimpan SELALU username asli dari API platform
+ *   (Threads /me, TikTok /v2/user/info, YouTube channels, Instagram
+ *   me/accounts). Tidak ada lagi nama karangan dari nama brand: bila
+ *   username asli tidak bisa diambil, connect GAGAL dengan pesan jelas.
  */
 
 const ALLOWED_PLATFORMS = ["Instagram", "Threads", "TikTok", "YouTube"];
@@ -105,7 +109,9 @@ export default async function handler(req, res) {
       let accessToken = "";
       let refreshToken = "";
       let platformUserId = "";
-      let username = `@${parsedState.brand.toLowerCase().replace(/\s+/g, "")}_${p.toLowerCase()}`;
+      // Username TIDAK BOLEH dikarang dari nama brand — harus diisi dari API
+      // platform di bawah. Bila pengambilannya gagal, connect harus gagal.
+      let username = "";
 
       // A. YOUTUBE TOKEN EXCHANGE
       if (p === "YouTube") {
@@ -132,10 +138,11 @@ export default async function handler(req, res) {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
         const ytData = await ytRes.json();
-        if (ytData.items && ytData.items.length > 0) {
-          platformUserId = ytData.items[0].id;
-          username = ytData.items[0].snippet.title;
+        if (!ytData.items || ytData.items.length === 0) {
+          throw new Error("Gagal_mengambil_nama_channel_YouTube_dari_API");
         }
+        platformUserId = ytData.items[0].id;
+        username = ytData.items[0].snippet.title;
       }
 
       // B. INSTAGRAM UNIFIED LOGIN TOKEN EXCHANGE (redirect_uri memakai root URL sesuai Meta)
@@ -152,13 +159,13 @@ export default async function handler(req, res) {
 
         const igRes = await fetch(`https://graph.facebook.com/v21.0/me/accounts?fields=instagram_business_account{id,username}&access_token=${accessToken}`);
         const igData = await igRes.json();
-        if (igData.data) {
-          const linkedPage = igData.data.find(page => page.instagram_business_account);
-          if (linkedPage && linkedPage.instagram_business_account) {
-            platformUserId = linkedPage.instagram_business_account.id;
-            username = `@${linkedPage.instagram_business_account.username}`;
-          }
+        if (igData.error) throw new Error(igData.error.message || "Gagal_mengambil_akun_Instagram_dari_API");
+        const linkedPage = (igData.data || []).find(page => page.instagram_business_account);
+        if (!linkedPage || !linkedPage.instagram_business_account) {
+          throw new Error("Akun_IG_Business_belum_tertaut_ke_Facebook_Page");
         }
+        platformUserId = linkedPage.instagram_business_account.id;
+        username = linkedPage.instagram_business_account.username;
       }
 
       // C. THREADS TOKEN EXCHANGE
@@ -180,7 +187,18 @@ export default async function handler(req, res) {
         const tokenData = await tokenRes.json();
         if (tokenData.error_message) throw new Error(tokenData.error_message);
         accessToken = tokenData.access_token;
-        platformUserId = String(tokenData.user_id || "");
+
+        // Ambil username ASLI dari API Threads — wajib berhasil. Sebelumnya
+        // username dikarang dari nama brand ("@ferry_threads"), padahal
+        // username asli akun Ferry adalah "trashtalknfer".
+        const meRes = await fetch("https://graph.threads.net/v1.0/me?fields=id,username", {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (!meRes.ok) throw new Error("Gagal_mengambil_username_Threads_dari_API");
+        const meData = await meRes.json();
+        if (!meData.username) throw new Error("Gagal_mengambil_username_Threads_dari_API");
+        platformUserId = String(meData.id || tokenData.user_id || "");
+        username = meData.username;
       }
 
       // D. TIKTOK TOKEN EXCHANGE
@@ -205,23 +223,28 @@ export default async function handler(req, res) {
         refreshToken = tokenData.refresh_token || "";
         platformUserId = tokenData.open_id || "";
 
-        // Ambil nama/username asli akun TikTok (kegagalan di sini tidak menggagalkan login)
-        try {
-          const ttProfileRes = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username", {
-            headers: { Authorization: `Bearer ${accessToken}` }
-          });
-          const ttProfileJson = await ttProfileRes.json();
-          const uObj = ttProfileJson.data?.user;
-          if (uObj) {
-            username = uObj.username ? `@${uObj.username}` : (uObj.display_name || username);
-          }
-        } catch (e) {
-          console.error("TikTok profile fetch failed (non-fatal):", e.message);
+        // Ambil nama/username asli akun TikTok — wajib berhasil. Sebelumnya
+        // kegagalan di sini tidak menggagalkan login, sehingga username
+        // karangan dari nama brand bisa tersimpan.
+        const ttProfileRes = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username", {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (!ttProfileRes.ok) throw new Error("Gagal_mengambil_username_TikTok_dari_API");
+        const ttProfileJson = await ttProfileRes.json();
+        const uObj = ttProfileJson.data?.user;
+        if (!uObj || (!uObj.username && !uObj.display_name)) {
+          throw new Error("Gagal_mengambil_username_TikTok_dari_API");
         }
+        username = uObj.username || uObj.display_name;
       }
 
       // 3. SIMPAN TOKEN KE GAS (server-side saja; draft GAS wajib menyimpan
       //    token di Script Properties, BUKAN sebagai teks biasa di Sheets)
+      // Jaminan akhir: jangan pernah simpan koneksi tanpa username asli
+      // dari API platform — nama karangan dari brand tidak boleh lolos.
+      if (!username || !String(username).trim()) {
+        throw new Error("Gagal_mengambil_username_asli_dari_" + p);
+      }
       if (!process.env.GAS_WEB_APP_URL || !process.env.GAS_API_SECRET) {
         throw new Error("GAS_WEB_APP_URL_atau_GAS_API_SECRET_belum_diset");
       }
