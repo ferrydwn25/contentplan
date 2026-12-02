@@ -189,7 +189,7 @@ export default async function handler(req, res) {
           })
         });
         const tokenData = await tokenRes.json();
-        if (tokenData.error_message) throw new Error(tokenData.error_message);
+        if (tokenData.error_message) throw new Error(`Gagal_tukar_token_Threads_HTTP${tokenRes.status}_${String(tokenData.error_message).slice(0, 120)}`);
 
         // Token dari authorization_code HANYA berumur 1 jam (short-lived).
         // WAJIB ditukar ke long-lived (60 hari) via th_exchange_token —
@@ -202,7 +202,8 @@ export default async function handler(req, res) {
         );
         const llData = await llRes.json();
         if (!llRes.ok || llData.error || !llData.access_token) {
-          throw new Error(llData.error?.message || llData.error_message || "Gagal_menukar_token_Threads_jangka_panjang");
+          const llMsg = String(llData.error?.message || llData.error_message || "").slice(0, 120);
+          throw new Error(`Gagal_menukar_token_Threads_jangka_panjang_HTTP${llRes.status}${llMsg ? "_" + llMsg : ""}`);
         }
         accessToken = llData.access_token;
         if (llData.expires_in) expiresAtMs = Date.now() + Number(llData.expires_in) * 1000;
@@ -213,9 +214,13 @@ export default async function handler(req, res) {
         const meRes = await fetch("https://graph.threads.net/v1.0/me?fields=id,username", {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
-        if (!meRes.ok) throw new Error("Gagal_mengambil_username_Threads_dari_API");
+        if (!meRes.ok) {
+          const meErr = await meRes.json().catch(() => null);
+          const meMsg = String(meErr?.error?.message || "").slice(0, 120);
+          throw new Error(`Gagal_mengambil_username_Threads_dari_API_HTTP${meRes.status}${meMsg ? "_" + meMsg : ""}`);
+        }
         const meData = await meRes.json();
-        if (!meData.username) throw new Error("Gagal_mengambil_username_Threads_dari_API");
+        if (!meData.username) throw new Error("Gagal_mengambil_username_Threads_dari_API_tanpa_username");
         platformUserId = String(meData.id || tokenData.user_id || "");
         username = meData.username;
       }
@@ -245,14 +250,35 @@ export default async function handler(req, res) {
         // Ambil nama/username asli akun TikTok — wajib berhasil. Sebelumnya
         // kegagalan di sini tidak menggagalkan login, sehingga username
         // karangan dari nama brand bisa tersimpan.
-        const ttProfileRes = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username", {
+        //
+        // CATATAN 2 Des 2026: field `username` butuh scope user.info.profile,
+        // sedangkan authorize hanya meminta user.info.basic (+stats/video).
+        // Bila TikTok menolak field username, coba lagi hanya dengan field
+        // basic (open_id, display_name) supaya login tetap jalan — username
+        // yang tersimpan jadi display name asli dari API. Pesan error selalu
+        // membawa kode asli TikTok supaya penyebabnya bisa dibaca.
+        const ttIsOk = (res, body) => res.ok && (!body?.error?.code || body.error.code === "ok");
+        const ttDetail = (res, body) => {
+          const code = body?.error?.code || (typeof body?.error === "string" ? body.error : "");
+          const msg = String(body?.error?.message || body?.error_description || "").slice(0, 120);
+          return `Gagal_mengambil_username_TikTok_dari_API_HTTP${res.status}${code ? "_" + code : ""}${msg ? "_" + msg : ""}`;
+        };
+        let ttRes = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username", {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
-        if (!ttProfileRes.ok) throw new Error("Gagal_mengambil_username_TikTok_dari_API");
-        const ttProfileJson = await ttProfileRes.json();
+        let ttProfileJson = await ttRes.json().catch(() => null);
+        if (!ttIsOk(ttRes, ttProfileJson)) {
+          ttRes = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          ttProfileJson = await ttRes.json().catch(() => null);
+        }
+        if (!ttIsOk(ttRes, ttProfileJson)) {
+          throw new Error(ttDetail(ttRes, ttProfileJson));
+        }
         const uObj = ttProfileJson.data?.user;
         if (!uObj || (!uObj.username && !uObj.display_name)) {
-          throw new Error("Gagal_mengambil_username_TikTok_dari_API");
+          throw new Error(ttDetail(ttRes, ttProfileJson));
         }
         username = uObj.username || uObj.display_name;
       }
