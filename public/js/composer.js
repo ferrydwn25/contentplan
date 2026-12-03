@@ -74,6 +74,11 @@
             document.getElementById('comp-title').value = "";
             document.getElementById('comp-caption').value = "";
             document.getElementById('comp-thumb-url').value = "";
+            /* Fondasi auto-publish YouTube (4 Des 2026): reset picker video +
+             * metadata YouTube ke default aman (tanpa video, Private). */
+            setComposerVideo("");
+            document.getElementById('comp-youtube-privacy').value = "private";
+            document.getElementById('comp-made-for-kids').checked = false;
             document.getElementById('comp-status').value = "Ready";
             document.getElementById('comp-date').value = localDateStr(new Date());
             document.getElementById('comp-time').value = "19:00";
@@ -109,6 +114,12 @@
             document.getElementById('comp-title').value = c.content_title || "";
             document.getElementById('comp-caption').value = c.caption || "";
             document.getElementById('comp-thumb-url').value = c.thumbnail_url || "";
+            /* Fondasi auto-publish YouTube: video_url / youtube_privacy /
+             * made_for_kids dibaca dari baris post bila ada (kolom GAS
+             * belum ada — sampai GAS di-deploy, nilainya default). */
+            setComposerVideo(c.video_url || "");
+            document.getElementById('comp-youtube-privacy').value = c.youtube_privacy || "private";
+            document.getElementById('comp-made-for-kids').checked = c.made_for_kids === true || c.made_for_kids === "true";
             /* Grup A: tanggal/jam form = nilai Sheet yang sebenarnya. Post
              * tanpa tanggal -> form tanggal kosong (sebelumnya terisi
              * harfiah 'undefined'); tanpa jam -> jam kosong (sebelumnya
@@ -276,6 +287,15 @@
                 content_title: document.getElementById('comp-title').value.trim(),
                 caption: document.getElementById('comp-caption').value,
                 thumbnail_url: document.getElementById('comp-thumb-url').value,
+                /* Fondasi auto-publish YouTube: video_url = URL tampilan
+                 * Drive (https://drive.google.com/file/d/<id>/view) dari
+                 * picker video di bawah; dispatcher nanti mengekstrak
+                 * <id> dari URL ini. youtube_privacy default private
+                 * (aman untuk uji pertama). GAS save_composer_post saat
+                 * ini belum menyimpan kolom ini — perlu aksi GAS. */
+                video_url: selectedComposerVideoUrl(),
+                youtube_privacy: document.getElementById('comp-youtube-privacy').value || "private",
+                made_for_kids: document.getElementById('comp-made-for-kids').checked,
                 scheduled_date: document.getElementById('comp-date').value,
                 scheduled_time: document.getElementById('comp-time').value
             };
@@ -329,6 +349,75 @@
             state.assets.forEach(a => {
                 sel.innerHTML += `<option value="${esc(a.file_url)}">${esc(a.file_name)}</option>`;
             });
+            populateComposerVideoDropdown();
+        }
+
+        /* Fondasi auto-publish YouTube (4 Des 2026) — picker video + metadata.
+         * Dropdown video hanya berisi file video dari Perpustakaan Aset
+         * (mime_type diawali "video/"); nilai tiap opsi = file_url Drive
+         * (https://drive.google.com/file/d/<id>/view) — format yang sama
+         * dengan file_url thumbnail, supaya dispatcher nanti cukup
+         * mengekstrak <id> dari video_url. Opsi "__upload__" membuka
+         * pemilih file Drive yang sudah ada (handleDriveFileUpload);
+         * setelah unggah selesai, video baru muncul di dropdown ini
+         * karena bootstrapApp() memanggil populateComposerAssetDropdown().
+         * Pilihan saat ini dipertahankan bila dropdown dibangun ulang
+         * (mis. setelah bootstrapApp); bila URL video tidak ada di
+         * Perpustakaan Aset (mis. file dihapus), tetap ditampilkan
+         * sebagai opsi "Video terpilih" supaya nilai edit tidak hilang. */
+        function populateComposerVideoDropdown() {
+            const sel = document.getElementById('comp-video-select');
+            if (!sel) return;
+            const current = sel.value;
+            sel.innerHTML = '<option value="">-- Tanpa video --</option>';
+            (state.assets || []).forEach(a => {
+                if (String(a.mime_type || '').indexOf('video/') === 0) {
+                    sel.innerHTML += `<option value="${esc(a.file_url)}">${esc(a.file_name)}</option>`;
+                }
+            });
+            if (current && current !== '__upload__' && !Array.from(sel.options).some(o => o.value === current)) {
+                sel.innerHTML += `<option value="${esc(current)}">Video terpilih (di luar Perpustakaan Aset)</option>`;
+            }
+            sel.innerHTML += '<option value="__upload__">+ Unggah video baru...</option>';
+            if (current) sel.value = current;
+            /* Ingat pilihan video terakhir (bukan "__upload__") supaya
+             * selectVideoForComposer() bisa mengembalikannya bila pengguna
+             * membatalkan dialog unggah. */
+            sel.dataset.prevVideo = (current && current !== '__upload__') ? current : (sel.dataset.prevVideo || "");
+        }
+
+        function selectedComposerVideoUrl() {
+            const sel = document.getElementById('comp-video-select');
+            if (!sel) return "";
+            const v = sel.value || "";
+            return v === '__upload__' ? "" : v;
+        }
+
+        function setComposerVideo(url) {
+            const sel = document.getElementById('comp-video-select');
+            if (!sel) return;
+            if (url && !Array.from(sel.options).some(o => o.value === url)) {
+                const opt = document.createElement('option');
+                opt.value = url;
+                opt.textContent = 'Video terpilih (di luar Perpustakaan Aset)';
+                sel.insertBefore(opt, sel.lastChild);
+            }
+            sel.value = url || "";
+        }
+
+        function selectVideoForComposer() {
+            const sel = document.getElementById('comp-video-select');
+            if (!sel) return;
+            if (sel.value === '__upload__') {
+                /* Kembalikan ke pilihan video sebelumnya, lalu buka pemilih
+                 * file Drive yang sudah ada (accept image/*,video/*) —
+                 * unggahan ditangani handleDriveFileUpload seperti dari
+                 * halaman Aset. */
+                sel.value = sel.dataset.prevVideo || "";
+                const input = document.getElementById('drive-file-input');
+                if (input) input.click();
+                else showToast("Buka halaman Aset untuk mengunggah video dulu.", true);
+            }
         }
 
         function selectAssetForComposer() {

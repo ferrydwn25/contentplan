@@ -380,6 +380,28 @@
                             <input type="text" id="comp-thumb-url" oninput="updateLivePreview()" class="apple-input text-xs" placeholder="Atau paste URL gambar/thumbnail...">
                         </div>
 
+                        <div>
+                            <div class="flex justify-between items-center mb-1">
+                                <label class="apple-label mb-0">Video YouTube</label>
+                                <span class="text-[10px] font-bold text-red-600">Untuk auto-publish YouTube</span>
+                            </div>
+                            <select id="comp-video-select" onchange="selectVideoForComposer()" class="apple-input text-xs mb-2"><option value="">-- Tanpa video --</option><option value="__upload__">+ Unggah video baru...</option></select>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label class="apple-label">Visibilitas YouTube</label>
+                                    <select id="comp-youtube-privacy" class="apple-input text-xs">
+                                        <option value="private" selected>Private</option>
+                                        <option value="unlisted">Unlisted</option>
+                                        <option value="public">Public</option>
+                                    </select>
+                                </div>
+                                <div class="flex items-end pb-2">
+                                    <label class="flex items-center gap-2 text-xs font-bold text-gray-700 cursor-pointer"><input type="checkbox" id="comp-made-for-kids" class="accent-red-600"> Video ini dibuat untuk anak-anak</label>
+                                </div>
+                            </div>
+                            <p class="text-[10px] text-gray-400 mt-1">Video diambil dari Perpustakaan Aset (file video di Google Drive). Visibilitas default Private supaya aman untuk uji pertama.</p>
+                        </div>
+
                         <div class="grid grid-cols-2 gap-3">
                             <div><label class="apple-label">Tanggal</label><input type="date" id="comp-date" class="apple-input text-xs"></div>
                             <div><label class="apple-label">Jam</label><input type="time" id="comp-time" value="19:00" class="apple-input text-xs"></div>
