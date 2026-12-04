@@ -353,8 +353,8 @@
         }
 
         /* Fondasi auto-publish YouTube (4 Des 2026) — picker video + metadata.
-         * Dropdown video hanya berisi file video dari Perpustakaan Aset
-         * (mime_type diawali "video/"); nilai tiap opsi = file_url Drive
+         * Dropdown video hanya berisi file video dari Perpustakaan Aset.
+         * Nilai tiap opsi = file_url Drive
          * (https://drive.google.com/file/d/<id>/view) — format yang sama
          * dengan file_url thumbnail, supaya dispatcher nanti cukup
          * mengekstrak <id> dari video_url. Opsi "__upload__" membuka
@@ -364,14 +364,29 @@
          * Pilihan saat ini dipertahankan bila dropdown dibangun ulang
          * (mis. setelah bootstrapApp); bila URL video tidak ada di
          * Perpustakaan Aset (mis. file dihapus), tetap ditampilkan
-         * sebagai opsi "Video terpilih" supaya nilai edit tidak hilang. */
+         * sebagai opsi "Video terpilih" supaya nilai edit tidak hilang.
+         * PERBAIKAN 4 Des 2026 (dropdown kosong): filter lama hanya
+         * menerima mime_type "video/...", padahal objek aset dari
+         * bootstrap tidak membawa mime_type itu — kolom live
+         * MEDIA_LIBRARY bernama "type" dan isinya label "Video"/"Image".
+         * isVideoAsset_() menerima ketiganya: mime_type video/...,
+         * label type "Video", atau ekstensi file video. */
+        function isVideoAsset_(a) {
+            var mt = String((a && a.mime_type) || '');
+            if (mt.indexOf('video/') === 0) return true;
+            var t = String((a && a.type) || '').toLowerCase();
+            if (t === 'video' || t.indexOf('video/') === 0) return true;
+            var n = String((a && a.file_name) || '').toLowerCase();
+            return /\.(mp4|mov|webm|mkv|avi|m4v)$/.test(n);
+        }
+
         function populateComposerVideoDropdown() {
             const sel = document.getElementById('comp-video-select');
             if (!sel) return;
             const current = sel.value;
             sel.innerHTML = '<option value="">-- Tanpa video --</option>';
             (state.assets || []).forEach(a => {
-                if (String(a.mime_type || '').indexOf('video/') === 0) {
+                if (isVideoAsset_(a)) {
                     sel.innerHTML += `<option value="${esc(a.file_url)}">${esc(a.file_name)}</option>`;
                 }
             });
