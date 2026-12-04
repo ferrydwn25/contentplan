@@ -45,7 +45,39 @@ const POST_ACTION_ALLOWLIST = [
   "delete_brand_context",
   "learn_brand_style",
   /* P2 (DRAFT, butuh deploy GAS v10): persistensi urutan feed. */
-  "save_feed_order"
+  "save_feed_order",
+  /* Projects Kanban + approval (butuh deploy GAS Projects.gs):
+     get_projects membaca tasks + comments + users (tanpa hash/salt) +
+     postingan terjadwal yang bisa ditautkan; sisanya tulis task. */
+  "get_projects",
+  "create_task",
+  "update_task",
+  "move_task",
+  "link_post",
+  "unlink_post",
+  "submit_for_approval",
+  "approve_task",
+  "request_changes",
+  "add_comment",
+  "delete_task",
+  /* Planz AI (butuh deploy GAS AiAgent.gs + jalankan setupAiTabs() sekali):
+     ai_chat / ai_improve memakan kuota 60 request / 24 jam per user. */
+  "ai_chat",
+  "ai_improve",
+  "ai_list_conversations",
+  "ai_get_conversation",
+  "ai_delete_conversation",
+  /* Unified Inbox (butuh deploy GAS Inbox.gs + jalankan setupInboxTabs()
+     sekali; inbox_ai_draft memakan kuota Planz AI 60 request / 24 jam).
+     SENGAJA TIDAK ADA: inbox_moderate + inbox_save_reply — keduanya
+     server-side saja (dipanggil /api/social-sync dengan secret), seperti
+     sync_inbox_batch / reply_inbox yang juga ditolak proxy ini. */
+  "inbox_list",
+  "inbox_thread",
+  "inbox_mark_read",
+  "inbox_mark_unread",
+  "inbox_mark_all_read",
+  "inbox_ai_draft"
 ];
 
 /* Aksi auth publik — BOLEH dipanggil tanpa sesi dan tanpa secret, karena

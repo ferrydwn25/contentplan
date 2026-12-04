@@ -52,6 +52,8 @@
             <a onclick="navigate('ideas')" id="nav-ideas" class="nav-item"><i class="ph ph-trend-up text-lg"></i> Ide & Tren</a>
             <a onclick="navigate('assets')" id="nav-assets" class="nav-item"><i class="ph ph-images text-lg"></i> Aset & Drive</a>
             <a onclick="navigate('settings')" id="nav-settings" class="nav-item"><i class="ph ph-gear text-lg"></i> Pengaturan & Slot</a>
+            <a onclick="navigate('projects')" id="nav-projects" class="nav-item"><i class="ph ph-kanban text-lg"></i> Projects</a>
+            <a onclick="navigate('aiassistant')" id="nav-aiassistant" class="nav-item"><i class="ph-fill ph-sparkle text-lg"></i> Planz AI</a>
 
             <!-- QUICK OAUTH PANEL ("Posting ke") -->
             <div class="mt-5 pt-4 border-t border-gray-100 px-1">
@@ -371,6 +373,25 @@
                         <div><label class="apple-label">Judul / Hook</label><input type="text" id="comp-title" oninput="updateLivePreview()" class="apple-input font-bold" placeholder="Tulis hook utama..."></div>
                         <div><label class="apple-label">Caption / Script</label><textarea id="comp-caption" rows="4" oninput="updateLivePreview()" class="apple-input text-sm" placeholder="Tulis caption atau naskah..."></textarea></div>
 
+<!-- =================== BAGIAN 3: IMPROVE WRITING (COMPOSE) =============== -->
+<!-- Tempel tepat SETELAH baris <textarea id="comp-caption" ...></textarea></div>
+     (index.html baris ~372), SEBELUM blok "Media / Thumbnail". Fungsi
+     improveComposerWriting() ada di public/js/ai-assistant.js. -->
+<div class="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3 space-y-2">
+    <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-700"><i class="ph-fill ph-sparkle"></i> Improve writing — Planz AI</div>
+    <div class="flex flex-wrap gap-1.5">
+        <button type="button" onclick="improveComposerWriting('shorter')" class="text-[11px] font-bold bg-white border border-gray-200 hover:border-indigo-300 px-2.5 py-1.5 rounded-full cursor-pointer">Lebih singkat</button>
+        <button type="button" onclick="improveComposerWriting('longer')" class="text-[11px] font-bold bg-white border border-gray-200 hover:border-indigo-300 px-2.5 py-1.5 rounded-full cursor-pointer">Lebih panjang</button>
+        <button type="button" onclick="improveComposerWriting('formal')" class="text-[11px] font-bold bg-white border border-gray-200 hover:border-indigo-300 px-2.5 py-1.5 rounded-full cursor-pointer">Lebih formal</button>
+        <button type="button" onclick="improveComposerWriting('casual')" class="text-[11px] font-bold bg-white border border-gray-200 hover:border-indigo-300 px-2.5 py-1.5 rounded-full cursor-pointer">Lebih santai</button>
+        <button type="button" onclick="improveComposerWriting('engaging')" class="text-[11px] font-bold bg-white border border-gray-200 hover:border-indigo-300 px-2.5 py-1.5 rounded-full cursor-pointer">Lebih menarik</button>
+    </div>
+    <div class="flex gap-2">
+        <input type="text" id="comp-improve-custom" class="apple-input bg-white text-xs py-2 flex-1" placeholder="Atau instruksi sendiri, mis. buat lebih lucu">
+        <button type="button" onclick="improveComposerWriting('custom')" class="bg-gray-900 text-white px-3 py-2 rounded-lg text-xs font-bold hover:bg-black cursor-pointer shrink-0">Terapkan</button>
+    </div>
+</div>
+
                         <div>
                             <div class="flex justify-between items-center mb-1">
                                 <label class="apple-label mb-0">Media / Thumbnail</label>
@@ -492,23 +513,254 @@
                 </div>
             </div>
 
-            <!-- 5. VIEW: BALASAN (UNIFIED COMMENT INBOX) -->
-            <div id="view-inbox" class="view-section hidden max-w-4xl mx-auto space-y-5">
+<!-- ============================================================================
+     INBOX VIEW — Unified Social Inbox ("Balasan")
+     FRAGMENT pengganti blok <div id="view-inbox"> ... </div> di
+     public/index.html (bagian "5. VIEW: BALASAN", sekitar baris 474-489
+     di main head e6719ca5). BUKAN halaman utuh: tempel SELURUH isi file
+     ini menggantikan blok view-inbox lama — jangan tempel nav (nav
+     "Balasan" + badge sudah ada di sidebar) dan jangan ubah view-login.
+     Script public/js/inbox.js SUDAH dimuat index.html (baris ~782).
+     Judul header 'Balasan' sudah ada di peta titles core.js — tidak perlu
+     diubah. Urutan merge: SETELAH view Planz AI (ai-assistant), SEBELUM
+     komentar <!-- 6. VIEW: ANALITIK ... --> (lihat INTEGRATION-SPEC.md).
+     ========================================================================== -->
+            <!-- 5. VIEW: BALASAN (UNIFIED SOCIAL INBOX — komentar + DM) -->
+            <div id="view-inbox" class="view-section hidden max-w-6xl mx-auto space-y-5">
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div>
                         <h2 class="text-2xl md:text-3xl font-extrabold text-gray-900">Balasan</h2>
-                        <p class="text-xs text-gray-500">Tarik komentar terbaru & balas langsung ke YouTube, Instagram, dan Threads.</p>
+                        <p class="text-xs text-gray-500">Inbox komentar &amp; DM dari semua akun terhubung — balas langsung ke platform, tanpa pindah aplikasi.</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                         <button type="button" onclick="syncInboxFromApis()" id="btn-sync-inbox" class="apple-btn px-4 py-2 rounded-full text-xs flex items-center gap-1.5">
                             <i class="ph ph-arrows-clockwise"></i> Sinkronkan Komentar API
                         </button>
-                        <button type="button" onclick="setInboxFilter('Unreplied')" id="tab-inbox-unreplied" class="bg-gray-900 text-white px-4 py-2 rounded-full text-xs font-bold">Belum dibales</button>
-                        <button type="button" onclick="setInboxFilter('Replied')" id="tab-inbox-replied" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">Sudah dibales</button>
+                        <button type="button" onclick="inboxMarkAllRead()" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">Tandai semua dibaca</button>
                     </div>
                 </div>
-                <div id="inbox-list-container" class="space-y-3"></div>
+
+                <!-- Banner: backend GAS Inbox baru belum live (diisi/ditampilkan inbox.js). -->
+                <div id="inbox-backend-banner" class="hidden bg-amber-50 border border-amber-200 text-amber-800 text-xs leading-relaxed px-4 py-3 rounded-xl">
+                    <b>Fitur inbox baru belum aktif di server.</b> Daftar komentar lama dan tombol Sinkronkan tetap jalan, tapi tandai dibaca, moderasi, dan draf balasan AI butuh deploy GAS Inbox.gs dulu (lihat DEPLOY-NOTES.md). Halaman ini tidak akan crash — tombol yang butuh server menampilkan pesan yang sama.
+                </div>
+
+                <!-- Status kemampuan per platform (jujur — bukan janji palsu). -->
+                <div class="apple-card p-4 space-y-1">
+                    <p class="text-xs font-bold text-gray-900">Status platform</p>
+                    <ul class="text-[11px] text-gray-500 leading-relaxed list-disc pl-4 space-y-0.5">
+                        <li><b>YouTube:</b> komentar bisa dibaca, dibalas, disukai, disembunyikan, dihapus, dan dilaporkan.</li>
+                        <li><b>Instagram:</b> <span id="inbox-ig-status">belum terhubung di ContentPlanz</span> — setelah terhubung, komentar bisa dibaca, dibalas, disembunyikan, dihapus, dan dilaporkan. Menyukai komentar tidak didukung API Instagram. DM butuh scope instagram_manage_messages (belum diminta).</li>
+                        <li><b>Threads:</b> balasan bisa dibaca, dibalas, disembunyikan, dan dilaporkan. Menyukai balasan tidak didukung API; menghapus hanya balasan sendiri dan butuh scope threads_delete (belum diminta). Threads tidak punya endpoint DM. Catatan: membaca balasan Threads butuh scope threads_read_replies yang belum diminta saat OAuth — bila sinkronisasi Threads gagal, itu penyebabnya.</li>
+                        <li><b>TikTok:</b> belum bisa — TikTok tidak menyediakan endpoint komentar resmi, jadi komentar TikTok tidak bisa dibaca/dibalas dari sini.</li>
+                        <li><b>Facebook:</b> belum bisa — Facebook belum terhubung di ContentPlanz (belum ada OAuth/Page).</li>
+                    </ul>
+                </div>
+
+                <!-- Error sinkronisasi per platform (diisi inbox.js, bila ada). -->
+                <div id="inbox-sync-errors" class="hidden bg-amber-50 border border-amber-200 px-4 py-3 rounded-xl space-y-1"></div>
+
+                <!-- Filter: tipe (Skala: All / Comments / Direct messages / Unread). -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="setInboxType('all')" id="tab-inbox-all" class="bg-gray-900 text-white px-4 py-2 rounded-full text-xs font-bold">Semua</button>
+                    <button type="button" onclick="setInboxType('comments')" id="tab-inbox-comments" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">Komentar</button>
+                    <button type="button" onclick="setInboxType('dm')" id="tab-inbox-dm" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">DM</button>
+                    <button type="button" onclick="setInboxType('unread')" id="tab-inbox-unread" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">Belum dibaca</button>
+                </div>
+
+                <!-- Filter: status balas + platform + akun + urutan + cari. -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="setInboxStatusFilter('All')" id="tab-inbox-status-all" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">Semua status</button>
+                    <button type="button" onclick="setInboxStatusFilter('Unreplied')" id="tab-inbox-unreplied" class="bg-gray-900 text-white px-4 py-2 rounded-full text-xs font-bold">Belum dibales</button>
+                    <button type="button" onclick="setInboxStatusFilter('Replied')" id="tab-inbox-replied" class="apple-btn-secondary px-4 py-2 rounded-full text-xs font-bold">Sudah dibales</button>
+                    <select id="inbox-filter-platform" onchange="setInboxPlatform(this.value)" class="apple-input text-xs w-auto">
+                        <option value="ALL">Semua platform</option>
+                        <option value="YouTube">YouTube</option>
+                        <option value="Instagram">Instagram</option>
+                        <option value="Threads">Threads</option>
+                        <option value="TikTok">TikTok</option>
+                        <option value="Facebook">Facebook</option>
+                    </select>
+                    <select id="inbox-filter-account" onchange="setInboxAccount(this.value)" class="apple-input text-xs w-auto">
+                        <option value="ALL">Semua akun</option>
+                    </select>
+                    <select id="inbox-filter-sort" onchange="setInboxSort(this.value)" class="apple-input text-xs w-auto">
+                        <option value="newest">Terbaru dulu</option>
+                        <option value="oldest">Terlama dulu</option>
+                    </select>
+                    <input type="search" id="inbox-search" oninput="setInboxSearch(this.value)" class="apple-input text-xs flex-1 min-w-[140px]" placeholder="Cari pengirim / isi komentar / postingan...">
+                </div>
+
+                <!-- Daftar + panel percakapan. Mobile: panel menggantikan daftar. -->
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                    <div id="inbox-list-wrap" class="md:col-span-5">
+                        <div id="inbox-list-container" class="space-y-3"></div>
+                    </div>
+                    <div id="inbox-thread-container" class="hidden md:col-span-7"></div>
+                </div>
             </div>
+
+<!-- 2. VIEW: PROJECTS — tempel ke #app-container setelah view-inbox -->
+<div id="view-projects" class="view-section hidden max-w-6xl mx-auto space-y-5">
+    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div>
+            <h2 class="text-2xl md:text-3xl font-extrabold text-gray-900">Projects</h2>
+            <p class="text-xs text-gray-500">Papan Kanban Draft / In Review / Scheduled dengan approval. Seret kartu antar kolom, atau pakai pilihan "Pindah" di tiap kartu.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="reloadProjects()" class="apple-btn-secondary px-4 py-2 rounded-full text-xs flex items-center gap-1.5"><i class="ph ph-arrows-clockwise"></i> Muat ulang</button>
+            <button type="button" onclick="openProjectTaskForm()" class="apple-btn px-4 py-2 rounded-full text-xs flex items-center gap-1.5"><i class="ph ph-plus"></i> Task Baru</button>
+        </div>
+    </div>
+
+    <!-- Banner backend belum ter-deploy (ditampilkan projects.js bila
+         get_projects gagal; disembunyikan bila backend sudah aktif). -->
+    <div id="projects-backend-banner" class="hidden bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold px-4 py-3 rounded-xl">
+        Fitur Projects belum aktif di server — GAS Projects.gs belum di-deploy dan/atau action Projects belum masuk allowlist gas-proxy.
+        Papan di bawah ini kosong sampai admin men-deploy backend-nya. Task tidak bisa dibuat dulu.
+    </div>
+
+    <div id="projects-board" class="flex flex-col gap-4 md:grid md:grid-cols-3 md:items-start">
+        <!-- Kolom Draft / In Review / Scheduled di-render projects.js.
+             Tiap kolom menampilkan hitungan task di header-nya. -->
+    </div>
+    <!-- Hitungan per kolom (diisi projects.js; span ini boleh berada di mana
+         saja di dalam view — dipakai sebagai target id). -->
+    <span id="projects-count-Draft" class="hidden">0</span>
+    <span id="projects-count-In-Review" class="hidden">0</span>
+    <span id="projects-count-Scheduled" class="hidden">0</span>
+</div>
+
+<!-- 3a. MODAL FORM TASK (buat / edit) — tempel ke #app-container -->
+<div id="projects-task-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4" onclick="if (event.target === this) closeProjectTaskForm()">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 max-h-[90dvh] overflow-y-auto">
+        <h3 id="projects-form-title" class="text-lg font-extrabold text-gray-900">Task Baru</h3>
+        <input type="hidden" id="projects-form-task-id" value="">
+        <div class="space-y-3 mt-4">
+            <div>
+                <label class="apple-label" for="projects-form-title-input">Judul</label>
+                <input id="projects-form-title-input" class="apple-input" type="text" placeholder="Judul task" required>
+            </div>
+            <div>
+                <label class="apple-label" for="projects-form-desc">Deskripsi</label>
+                <textarea id="projects-form-desc" class="apple-input" rows="3" placeholder="Deskripsi task"></textarea>
+            </div>
+            <div>
+                <label class="apple-label" for="projects-form-image">Gambar (URL)</label>
+                <input id="projects-form-image" class="apple-input" type="url" placeholder="https://… (opsional)">
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="apple-label" for="projects-form-brand">Brand</label>
+                    <select id="projects-form-brand" class="apple-input cursor-pointer"></select>
+                </div>
+                <div>
+                    <label class="apple-label" for="projects-form-assignee">Assignee</label>
+                    <select id="projects-form-assignee" class="apple-input cursor-pointer"></select>
+                </div>
+            </div>
+            <div>
+                <label class="apple-label" for="projects-form-due">Jatuh tempo</label>
+                <input id="projects-form-due" class="apple-input" type="date">
+            </div>
+        </div>
+        <div class="flex gap-2 mt-5">
+            <button type="button" onclick="closeProjectTaskForm()" class="apple-btn-secondary flex-1 py-2.5">Batal</button>
+            <button type="button" onclick="saveProjectTask()" class="flex-1 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold cursor-pointer">Simpan Task</button>
+        </div>
+    </div>
+</div>
+
+<!-- 3b. MODAL DETAIL TASK (info + komentar + approval + tautan + hapus) -->
+<div id="projects-detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4" onclick="if (event.target === this) closeProjectTaskDetail()">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 max-h-[90dvh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-2">
+            <h3 id="projects-detail-title" class="text-lg font-extrabold text-gray-900 leading-snug"></h3>
+            <button type="button" onclick="closeProjectTaskDetail()" class="text-gray-400 hover:text-gray-700 text-xl leading-none px-1" aria-label="Tutup">×</button>
+        </div>
+        <p id="projects-detail-meta" class="text-xs mt-1"></p>
+        <img id="projects-detail-image" alt="" class="w-full h-40 object-cover rounded-xl mt-3 hidden" onerror="this.classList.add('hidden')">
+        <p id="projects-detail-desc" class="text-sm text-gray-700 mt-3 whitespace-pre-wrap"></p>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+            <span id="projects-detail-assignee" class="text-xs font-semibold text-gray-600"></span>
+            <span id="projects-detail-due" class="text-xs text-gray-500"></span>
+        </div>
+
+        <div class="mt-4">
+            <p class="text-xs font-bold text-gray-900 mb-2">Postingan tertaut</p>
+            <div id="projects-detail-links" class="space-y-2"></div>
+        </div>
+
+        <div class="mt-4">
+            <p class="text-xs font-bold text-gray-900 mb-2">Komentar</p>
+            <div id="projects-detail-comments" class="space-y-2"></div>
+            <div class="flex gap-2 mt-2">
+                <input id="projects-comment-input" class="apple-input text-xs flex-1" type="text" placeholder="Tulis komentar…">
+                <button type="button" onclick="addProjectComment()" class="bg-gray-900 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Kirim</button>
+            </div>
+        </div>
+
+        <!-- Approval: tombol kirim (bila belum pending & belum Scheduled),
+             blok Approve / Request changes (hanya bila pending). -->
+        <div class="flex flex-wrap gap-2 mt-5">
+            <button type="button" id="projects-btn-submit-approval" onclick="submitProjectForApproval()" class="apple-btn px-4 py-2.5 text-xs">Kirim ke Approval</button>
+            <button type="button" onclick="openProjectTaskForm(_projectDetailId)" class="apple-btn-secondary px-4 py-2.5 text-xs">Edit</button>
+            <button type="button" onclick="deleteProjectTask(_projectDetailId)" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold cursor-pointer">Hapus Task</button>
+        </div>
+        <div id="projects-approval-actions" class="hidden mt-3 bg-amber-50 border border-amber-200 rounded-xl p-3">
+            <p class="text-xs font-bold text-amber-800">Review approval</p>
+            <textarea id="projects-review-comment" class="apple-input text-xs mt-2" rows="2" placeholder="Komentar review (wajib bila minta revisi)"></textarea>
+            <div class="flex gap-2 mt-2">
+                <button type="button" onclick="approveProjectTask()" class="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold cursor-pointer">Approve</button>
+                <button type="button" onclick="requestProjectChanges()" class="flex-1 py-2.5 bg-white border border-red-300 text-red-600 rounded-xl text-xs font-bold cursor-pointer">Request Changes</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- =========================== BAGIAN 2: VIEW ============================= -->
+<!-- Tempel ke dalam <div id="app-container">, SETELAH penutup view Projects
+     Kanban (</div> projects-detail-modal), SEBELUM komentar
+     "<!-- 6. VIEW: ANALITIK ... -->". Jangan ubah view-login. -->
+<div id="view-aiassistant" class="view-section hidden max-w-6xl mx-auto space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+            <h2 class="font-extrabold text-lg text-gray-900">Planz AI</h2>
+            <p class="text-xs text-gray-500">Asisten konten dari data brand kamu — draf post, ide, caption, skrip, referensi, analitik, dan content plan.</p>
+        </div>
+        <span id="ai-quota-badge" class="text-xs font-bold bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full">Kuota: –/60</span>
+    </div>
+
+    <!-- Banner bila backend belum aktif: GAS AiAgent.gs belum di-deploy atau
+         action AI belum ada di allowlist gas-proxy. Bukan crash. -->
+    <div id="ai-backend-banner" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-4">
+        <p class="font-bold text-sm text-amber-800">Planz AI belum aktif di server</p>
+        <p class="text-xs text-amber-700 mt-1 leading-relaxed">Chat dan riwayat butuh deploy GAS AiAgent.gs + action AI di allowlist gas-proxy. Sampai deploy itu selesai, chat tidak bisa mengirim pesan. Lihat DEPLOY-NOTES.md.</p>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- Riwayat percakapan -->
+        <div class="lg:col-span-4 apple-card p-4 space-y-3">
+            <div class="flex justify-between items-center border-b border-gray-100 pb-2.5">
+                <h3 class="font-bold text-sm text-gray-900">Percakapan</h3>
+                <button type="button" onclick="aiNewConversation()" class="text-xs font-bold text-indigo-600 hover:underline">+ Baru</button>
+            </div>
+            <div id="ai-conv-list" class="space-y-2 max-h-[52vh] overflow-y-auto"></div>
+            <p class="text-[11px] text-gray-400 leading-relaxed">Riwayat tersimpan per pengguna di spreadsheet (tab AI_CONVERSATIONS + AI_MESSAGES). Hapus lewat ikon tempat sampah — muncul dialog konfirmasi di dalam aplikasi.</p>
+        </div>
+
+        <!-- Chat -->
+        <div class="lg:col-span-8 apple-card p-4 space-y-3">
+            <div id="ai-suggestions" class="flex gap-2 overflow-x-auto pb-1"></div>
+            <div id="ai-messages" class="space-y-3 h-[52vh] overflow-y-auto pr-1"></div>
+            <div class="flex gap-2 items-end border-t border-gray-100 pt-3">
+                <textarea id="ai-input" rows="2" onkeydown="aiInputKeydown(event)" class="apple-input text-sm flex-1" placeholder="Tanya Planz AI… mis. buatkan draf post tentang promo akhir pekan"></textarea>
+                <button type="button" onclick="sendAiMessage()" class="bg-gray-900 text-white px-4 py-2.5 rounded-xl text-xs font-bold hover:bg-black cursor-pointer shrink-0">Kirim</button>
+            </div>
+            <p class="text-[11px] text-gray-400">Planz AI memakai data Brand DNA, jadwal, dan analitik brand aktif. Jawaban AI bisa salah — periksa sebelum diposting.</p>
+        </div>
+    </div>
+</div>
 
             <!-- 6. VIEW: ANALITIK & INSIGHT RETENTION LINTAS PLATFORM -->
             <div id="view-analytics" class="view-section hidden max-w-6xl mx-auto space-y-6">
@@ -810,5 +1062,7 @@
     <script src="/js/assets.js" defer></script>
     <script src="/js/settings.js" defer></script>
     <script src="/js/brand.js" defer></script>
+    <script src="/js/projects.js" defer></script>
+    <script src="/js/ai-assistant.js" defer></script>
 </body>
 </html>

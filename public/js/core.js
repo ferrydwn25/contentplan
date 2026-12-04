@@ -302,7 +302,7 @@
 
             const titles = {
                 swipe: 'Swipe (Batch AI)', calendar: 'Kalender', feeds: 'Feeds & Grid', composer: 'Buat Post', inbox: 'Balasan',
-                analytics: 'Analitik', ideas: 'Ide & Tren', assets: 'Aset', brandcontext: 'Learning & Brand DNA', settings: 'Pengaturan'
+                analytics: 'Analitik', ideas: 'Ide & Tren', assets: 'Aset', brandcontext: 'Learning & Brand DNA', settings: 'Pengaturan', projects: 'Projects', aiassistant: 'Planz AI'
             };
             document.getElementById('header-title').innerText = titles[viewName] || viewName;
             /* Pindah view: kembalikan scroll kontainer ke atas. Tanpa ini,

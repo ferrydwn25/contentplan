@@ -164,7 +164,7 @@ export default async function handler(req, res) {
     }
 
     const params = req.method === "POST" ? bodyObj : (req.query || {});
-    const { mode, brand, platform, msgId, replyText } = params;
+    const { mode, brand, platform, msgId, replyText, rootId, action } = params;
 
     // 1. Ambil daftar koneksi OAuth & token dari GAS
     const tokenRes = await fetchWithTimeout(
@@ -658,12 +658,37 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, summary });
     }
 
+    /* Unified Inbox (4 Des 2026): kirim batch komentar ke GAS. Action baru
+     * 'inbox_sync_batch' menyimpan kolom baru (msg_type, parent_id,
+     * like_count, reply_count); bila GAS belum di-deploy, jatuh kembali
+     * ke action lama 'sync_inbox_batch' (kolom baru diabaikan, perilaku
+     * lama tetap jalan). */
+    async function postInboxBatchToGas(comments) {
+      const r = await fetchWithTimeout(GAS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: API_SECRET, action: "inbox_sync_batch", comments })
+      });
+      let j = {};
+      try { j = await r.json(); } catch (e) { j = {}; }
+      if (j && j.success) return j;
+      if (j && j.error && String(j.error).indexOf("tidak dikenal") !== -1) {
+        await fetchWithTimeout(GAS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: API_SECRET, action: "sync_inbox_batch", comments })
+        });
+        return { success: true, fallback: true };
+      }
+      return j;
+    }
+
     // =========================================================================
     // MODE C: SYNC UNIFIED INBOX COMMENTS (PARALLEL)
     // =========================================================================
     if (mode === "sync_inbox") {
       const inboxTasks = allConns.map(async (conn) => {
-        if (!conn.access_token) return [];
+        if (!conn.access_token) return { list: [], platform: conn.platform, error: "Token tidak tersedia." };
         const list = [];
 
         try {
@@ -684,17 +709,23 @@ export default async function handler(req, res) {
                   post_title: "YouTube Video",
                   sender_username: top.snippet.authorDisplayName || "@viewer",
                   comment_text: top.snippet.textDisplay || "",
-                  received_at: top.snippet.publishedAt
+                  received_at: top.snippet.publishedAt,
+                  msg_type: "comment",
+                  parent_id: "",
+                  is_read: "0",
+                  like_count: top.snippet.likeCount || 0,
+                  reply_count: item.snippet.totalReplyCount || 0
                 });
               }
             });
           }
 
           if (conn.platform === "Instagram" && conn.platform_user_id) {
-            const mRes = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${conn.platform_user_id}/media?fields=id,caption,comments{id,text,username,timestamp}&limit=5&access_token=${conn.access_token}`);
+            const mRes = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${conn.platform_user_id}/media?fields=id,caption,comments{id,text,username,timestamp,like_count,replies{id,text,username,timestamp,like_count}}&limit=5&access_token=${conn.access_token}`);
             const mJson = await mRes.json();
             (mJson.data || []).forEach(m => {
               (m.comments?.data || []).forEach(cm => {
+                const replies = cm.replies?.data || [];
                 list.push({
                   msg_id: cm.id,
                   brand_name: conn.brand_name,
@@ -703,7 +734,29 @@ export default async function handler(req, res) {
                   post_title: (m.caption || "Instagram Post").slice(0, 40),
                   sender_username: `@${cm.username}`,
                   comment_text: cm.text,
-                  received_at: cm.timestamp
+                  received_at: cm.timestamp,
+                  msg_type: "comment",
+                  parent_id: "",
+                  is_read: "0",
+                  like_count: cm.like_count || 0,
+                  reply_count: replies.length
+                });
+                replies.forEach(rp => {
+                  list.push({
+                    msg_id: rp.id,
+                    brand_name: conn.brand_name,
+                    platform: "Instagram",
+                    post_id: m.id,
+                    post_title: (m.caption || "Instagram Post").slice(0, 40),
+                    sender_username: `@${rp.username}`,
+                    comment_text: rp.text,
+                    received_at: rp.timestamp,
+                    msg_type: "comment",
+                    parent_id: cm.id,
+                    is_read: "0",
+                    like_count: rp.like_count || 0,
+                    reply_count: 0
+                  });
                 });
               });
             });
@@ -725,41 +778,124 @@ export default async function handler(req, res) {
                   post_title: (t.text || "Threads").slice(0, 40),
                   sender_username: `@${r.username}`,
                   comment_text: r.text,
-                  received_at: r.timestamp
+                  received_at: r.timestamp,
+                  msg_type: "comment",
+                  parent_id: "",
+                  is_read: "0",
+                  like_count: 0,
+                  reply_count: 0
                 });
               });
             }));
           }
+
+          /* TikTok: TIDAK ADA endpoint komentar resmi (hanya comment_count
+           * di video.list). Facebook: belum ada OAuth/Page. Keduanya
+           * dilaporkan sebagai gagal sync yang jujur, bukan diam-diam. */
+          if (conn.platform === "TikTok") {
+            return { list, platform: conn.platform, error: "TikTok tidak menyediakan endpoint komentar resmi." };
+          }
+          if (conn.platform === "Facebook") {
+            return { list, platform: conn.platform, error: "Facebook belum terhubung (belum ada OAuth/Page)." };
+          }
         } catch (err) {
           console.error(`Inbox ${conn.platform} error:`, err.message);
+          return { list, platform: conn.platform, error: err.message };
         }
 
-        return list;
+        return { list, platform: conn.platform, error: null };
       });
 
-      const fetchedComments = (await Promise.all(inboxTasks)).flat();
+      const inboxResults = await Promise.all(inboxTasks);
+      const fetchedComments = inboxResults.flatMap(r => r.list);
+      const perPlatform = inboxResults.map(r => ({ platform: r.platform, fetched: r.list.length, error: r.error || null }));
 
       if (fetchedComments.length > 0) {
-        await fetchWithTimeout(GAS_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            secret: API_SECRET,
-            action: "sync_inbox_batch",
-            comments: fetchedComments
-          })
-        });
+        await postInboxBatchToGas(fetchedComments);
       }
 
-      return res.status(200).json({ success: true, fetchedCount: fetchedComments.length });
+      return res.status(200).json({ success: true, fetchedCount: fetchedComments.length, perPlatform });
     }
 
+    // =========================================================================
+    // MODE C2: FETCH REPLIES OF ONE THREAD (LAZY)
+    // =========================================================================
+    if (mode === "fetch_thread") {
+      const conn = allConns.find(c => c.platform === platform);
+      if (!conn || !conn.access_token) {
+        return res.status(200).json({ success: false, error: `Akun ${platform} tidak terhubung.` });
+      }
+      /* YouTube/Instagram: balasan menempel ke komentar top-level. */
+      const threadRootId = rootId || msgId;
+      const rows = [];
+      try {
+        if (platform === "YouTube") {
+          const r = await fetchWithTimeout(
+            `https://www.googleapis.com/youtube/v3/comments?part=snippet&parentId=${threadRootId}&maxResults=20`,
+            { headers: { Authorization: `Bearer ${conn.access_token}` } }
+          );
+          const j = await r.json();
+          (j.items || []).forEach(it => {
+            rows.push({
+              msg_id: it.id, brand_name: conn.brand_name, platform: "YouTube",
+              post_id: "", post_title: "",
+              sender_username: it.snippet.authorDisplayName || "@viewer",
+              comment_text: it.snippet.textDisplay || "", received_at: it.snippet.publishedAt,
+              msg_type: "comment", parent_id: threadRootId, is_read: "0",
+              like_count: it.snippet.likeCount || 0, reply_count: 0
+            });
+          });
+        } else if (platform === "Instagram") {
+          const r = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${threadRootId}/replies?fields=id,text,username,timestamp,like_count&access_token=${conn.access_token}`);
+          const j = await r.json();
+          (j.data || []).forEach(rp => {
+            rows.push({
+              msg_id: rp.id, brand_name: conn.brand_name, platform: "Instagram",
+              post_id: "", post_title: "",
+              sender_username: `@${rp.username}`,
+              comment_text: rp.text, received_at: rp.timestamp,
+              msg_type: "comment", parent_id: threadRootId, is_read: "0",
+              like_count: rp.like_count || 0, reply_count: 0
+            });
+          });
+        } else if (platform === "Threads") {
+          const r = await fetchWithTimeout(`https://graph.threads.net/v1.0/${msgId}/conversation?fields=id,text,username,timestamp&access_token=${conn.access_token}`);
+          const j = await r.json();
+          (j.data || []).forEach(rp => {
+            if (String(rp.id) === String(msgId)) return;
+            rows.push({
+              msg_id: rp.id, brand_name: conn.brand_name, platform: "Threads",
+              post_id: msgId, post_title: "",
+              sender_username: `@${rp.username}`,
+              comment_text: rp.text, received_at: rp.timestamp,
+              msg_type: "comment", parent_id: msgId, is_read: "0",
+              like_count: 0, reply_count: 0
+            });
+          });
+        } else {
+          return res.status(200).json({ success: true, added: 0, unsupported: `Balasan ${platform} belum bisa ditarik — tidak ada endpoint resmi.` });
+        }
+      } catch (err) {
+        return res.status(200).json({ success: false, error: err.message });
+      }
+      if (rows.length > 0) await postInboxBatchToGas(rows);
+      return res.status(200).json({ success: true, added: rows.length });
+    }
+
+    // =========================================================================
+    // MODE D: POST REAL REPLY TO PLATFORM API + UPDATE SHEET
+    // =========================================================================
     // =========================================================================
     // MODE D: POST REAL REPLY TO PLATFORM API + UPDATE SHEET
     // =========================================================================
     if (mode === "send_reply") {
       const conn = allConns.find(c => c.platform === platform);
       let apiSent = false;
+      let platformReplyId = "";
+
+      /* Target balasan: YouTube/Instagram menempelkan balasan ke komentar
+       * top-level (rootId); Threads bisa membalas balasan mana pun. */
+      const replyTargetId = (platform === "Threads" ? msgId : (rootId || msgId));
 
       if (conn && conn.access_token && msgId) {
         try {
@@ -767,30 +903,33 @@ export default async function handler(req, res) {
             const r = await fetchWithTimeout("https://www.googleapis.com/youtube/v3/comments?part=snippet", {
               method: "POST",
               headers: { Authorization: `Bearer ${conn.access_token}`, "Content-Type": "application/json" },
-              body: JSON.stringify({ snippet: { parentId: msgId, textOriginal: replyText } })
+              body: JSON.stringify({ snippet: { parentId: replyTargetId, textOriginal: replyText } })
             });
-            if (r.ok) apiSent = true;
+            const j = await r.json().catch(() => ({}));
+            if (r.ok && j.id) { apiSent = true; platformReplyId = j.id; }
           } else if (platform === "Instagram") {
-            const r = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${msgId}/replies`, {
+            const r = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${replyTargetId}/replies`, {
               method: "POST",
               headers: { "Content-Type": "application/x-www-form-urlencoded" },
               body: new URLSearchParams({ message: replyText, access_token: conn.access_token })
             });
-            if (r.ok) apiSent = true;
+            const j = await r.json().catch(() => ({}));
+            if (r.ok && j.id) { apiSent = true; platformReplyId = j.id; }
           } else if (platform === "Threads") {
             const createRes = await fetchWithTimeout(`https://graph.threads.net/v1.0/me/threads`, {
               method: "POST",
               headers: { "Content-Type": "application/x-www-form-urlencoded" },
-              body: new URLSearchParams({ media_type: "TEXT", text: replyText, reply_to_id: msgId, access_token: conn.access_token })
+              body: new URLSearchParams({ media_type: "TEXT", text: replyText, reply_to_id: replyTargetId, access_token: conn.access_token })
             });
             const createJson = await createRes.json();
             if (createJson.id) {
-              await fetchWithTimeout(`https://graph.threads.net/v1.0/me/threads_publish`, {
+              const pubRes = await fetchWithTimeout(`https://graph.threads.net/v1.0/me/threads_publish`, {
                 method: "POST",
                 headers: { "Content-Type": "application/x-www-form-urlencoded" },
                 body: new URLSearchParams({ creation_id: createJson.id, access_token: conn.access_token })
               });
-              apiSent = true;
+              const pubJson = await pubRes.json().catch(() => ({}));
+              if (pubRes.ok) { apiSent = true; platformReplyId = pubJson.id || createJson.id; }
             }
           }
         } catch (repErr) {
@@ -798,18 +937,168 @@ export default async function handler(req, res) {
         }
       }
 
-      await fetchWithTimeout(GAS_URL, {
+      /* Simpan via action baru (kolom platform_reply_id + is_read); bila
+       * GAS belum di-deploy, jatuh kembali ke action lama 'reply_inbox'. */
+      const saveRes = await fetchWithTimeout(GAS_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           secret: API_SECRET,
-          action: "reply_inbox",
+          action: "inbox_save_reply",
           msgId,
-          replyText
+          replyText,
+          platformReplyId
         })
       });
+      let saveJson = {};
+      try { saveJson = await saveRes.json(); } catch (e) { saveJson = {}; }
+      if (!(saveJson && saveJson.success) && saveJson.error && String(saveJson.error).indexOf("tidak dikenal") !== -1) {
+        await fetchWithTimeout(GAS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: API_SECRET, action: "reply_inbox", msgId, replyText })
+        });
+      }
 
-      return res.status(200).json({ success: true, apiSent });
+      return res.status(200).json({ success: true, apiSent, platformReplyId });
+    }
+
+    // =========================================================================
+    // MODE D2: MODERASI KOMENTAR (LIKE / HIDE / DELETE / REPORT)
+    // Hanya aksi yang DIDUKUNG API platform yang dipanggil. Frontend sudah
+    // menonaktifkan tombol yang tidak didukung; pemanggilan langsung ke
+    // sini tetap ditolak dengan 'unsupported'. Sheet diperbarui lewat
+    // action server-side 'inbox_moderate' (bila GAS sudah di-deploy).
+    // =========================================================================
+    if (mode === "inbox_action") {
+      const conn = allConns.find(c => c.platform === platform);
+      if (!conn || !conn.access_token) {
+        return res.status(200).json({ success: false, error: `Akun ${platform} tidak terhubung.` });
+      }
+      let apiApplied = false;
+      let message = "";
+      let unsupported = null;
+      const sheetFlags = {};
+
+      try {
+        if (platform === "YouTube") {
+          if (action === "like" || action === "unlike") {
+            const r = await fetchWithTimeout(
+              `https://www.googleapis.com/youtube/v3/comments/rate?id=${encodeURIComponent(msgId)}&rating=${action === "like" ? "like" : "none"}`,
+              { method: "POST", headers: { Authorization: `Bearer ${conn.access_token}` } }
+            );
+            apiApplied = r.ok;
+            message = action === "like" ? "Komentar disukai di YouTube." : "Suka dibatalkan di YouTube.";
+          } else if (action === "hide" || action === "unhide" || action === "delete") {
+            const status = action === "hide" ? "heldForReview" : action === "unhide" ? "published" : "rejected";
+            const r = await fetchWithTimeout(
+              `https://www.googleapis.com/youtube/v3/comments/setModerationStatus?id=${encodeURIComponent(msgId)}&moderationStatus=${status}`,
+              { method: "POST", headers: { Authorization: `Bearer ${conn.access_token}` } }
+            );
+            apiApplied = r.ok;
+            message = action === "hide" ? "Komentar disembunyikan di YouTube." : action === "unhide" ? "Komentar ditampilkan lagi di YouTube." : "Komentar dihapus di YouTube.";
+            if (apiApplied) {
+              if (action === "hide") sheetFlags.hidden = true;
+              if (action === "unhide") sheetFlags.hidden = false;
+              if (action === "delete") sheetFlags.deleted = true;
+            }
+          } else if (action === "report") {
+            const r = await fetchWithTimeout(
+              `https://www.googleapis.com/youtube/v3/comments/markAsSpam?id=${encodeURIComponent(msgId)}`,
+              { method: "POST", headers: { Authorization: `Bearer ${conn.access_token}` } }
+            );
+            apiApplied = r.ok;
+            message = "Komentar dilaporkan sebagai spam di YouTube.";
+            sheetFlags.reported = true;
+          } else {
+            unsupported = `Aksi '${action}' tidak dikenal.`;
+          }
+        } else if (platform === "Instagram") {
+          if (action === "like" || action === "unlike") {
+            unsupported = "Instagram Graph API tidak menyediakan endpoint menyukai komentar.";
+          } else if (action === "hide" || action === "unhide") {
+            const r = await fetchWithTimeout(
+              `https://graph.facebook.com/v21.0/${msgId}?hide=${action === "hide" ? "true" : "false"}&access_token=${conn.access_token}`,
+              { method: "POST" }
+            );
+            apiApplied = r.ok;
+            message = action === "hide" ? "Komentar disembunyikan di Instagram." : "Komentar ditampilkan lagi di Instagram.";
+            if (apiApplied) sheetFlags.hidden = action === "hide";
+          } else if (action === "delete") {
+            const r = await fetchWithTimeout(
+              `https://graph.facebook.com/v21.0/${msgId}?access_token=${conn.access_token}`,
+              { method: "DELETE" }
+            );
+            apiApplied = r.ok;
+            message = "Komentar dihapus di Instagram.";
+            if (apiApplied) sheetFlags.deleted = true;
+          } else if (action === "report") {
+            /* Tidak ada endpoint laporkan komentar di IG Graph API:
+             * tandai lokal + sembunyikan bila bisa. */
+            const r = await fetchWithTimeout(
+              `https://graph.facebook.com/v21.0/${msgId}?hide=true&access_token=${conn.access_token}`,
+              { method: "POST" }
+            );
+            apiApplied = r.ok;
+            message = "Komentar ditandai sebagai dilaporkan di Inbox" + (apiApplied ? " dan disembunyikan di Instagram." : " (gagal disembunyikan di Instagram).");
+            sheetFlags.reported = true;
+            if (apiApplied) sheetFlags.hidden = true;
+          } else {
+            unsupported = `Aksi '${action}' tidak dikenal.`;
+          }
+        } else if (platform === "Threads") {
+          if (action === "like" || action === "unlike") {
+            unsupported = "Threads API tidak menyediakan endpoint menyukai balasan.";
+          } else if (action === "delete") {
+            unsupported = "Threads hanya bisa menghapus balasan sendiri dan butuh scope threads_delete (belum diminta).";
+          } else if (action === "hide" || action === "unhide") {
+            const r = await fetchWithTimeout(`https://graph.threads.net/v1.0/${msgId}/manage_reply`, {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({ hide: action === "hide" ? "true" : "false", access_token: conn.access_token })
+            });
+            apiApplied = r.ok;
+            message = action === "hide" ? "Balasan disembunyikan di Threads." : "Balasan ditampilkan lagi di Threads.";
+            if (apiApplied) sheetFlags.hidden = action === "hide";
+          } else if (action === "report") {
+            const r = await fetchWithTimeout(`https://graph.threads.net/v1.0/${msgId}/manage_reply`, {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({ hide: "true", access_token: conn.access_token })
+            });
+            apiApplied = r.ok;
+            message = "Balasan ditandai sebagai dilaporkan di Inbox" + (apiApplied ? " dan disembunyikan di Threads." : " (gagal disembunyikan di Threads).");
+            sheetFlags.reported = true;
+            if (apiApplied) sheetFlags.hidden = true;
+          } else {
+            unsupported = `Aksi '${action}' tidak dikenal.`;
+          }
+        } else {
+          unsupported = `Moderasi ${platform} belum didukung — tidak ada endpoint resmi.`;
+        }
+      } catch (err) {
+        return res.status(200).json({ success: false, error: err.message });
+      }
+
+      if (unsupported) {
+        return res.status(200).json({ success: false, unsupported });
+      }
+
+      /* Persist ke Sheet (best-effort; GAS lama = tidak dikenal). */
+      let sheetSaved = Object.keys(sheetFlags).length === 0;
+      if (Object.keys(sheetFlags).length > 0) {
+        try {
+          const g = await fetchWithTimeout(GAS_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ secret: API_SECRET, action: "inbox_moderate", msgId, ...sheetFlags })
+          });
+          const gj = await g.json().catch(() => ({}));
+          sheetSaved = !!(gj && gj.success);
+        } catch (e) { sheetSaved = false; }
+      }
+
+      return res.status(200).json({ success: true, apiApplied, message, sheetSaved });
     }
 
     return res.status(200).json({ success: false, error: "Invalid mode" });
