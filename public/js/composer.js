@@ -425,30 +425,179 @@
             updateLivePreview();
         }
 
-        function handleDriveFileUpload(event) {
-            const file = event.target.files[0];
-            if (!file) return;
-            document.getElementById('upload-idle-state').classList.add('hidden');
-            document.getElementById('upload-loading-state').classList.remove('hidden');
+        /* Opsi C — upload resumable langsung ke Google Drive (4 Des 2026).
+         * Masalah: body Vercel Functions maks 4,5 MB (efektif ~3,3 MB file
+         * asli setelah base64) — video 56 MB gagal cepat dengan
+         * FUNCTION_PAYLOAD_TOO_LARGE, padahal MAX_MEDIA_BYTES GAS 25 MB.
+         * Routing berdasarkan ukuran (ambang 3 MB, di bawah dinding Vercel
+         * dengan margin untuk overhead base64 + JSON):
+         *  - file <= 3 MB: jalur base64 lama (upload_asset) — PERILAKU
+         *    TIDAK DIUBAH, sudah terbukti jalan (video 2,7 MB OK).
+         *  - file > 3 MB: jalur resumable baru, melewati Vercel sepenuhnya:
+         *    (a) init_drive_upload via GAS -> session URI + fileId;
+         *    (b) chunk 8 MB, PUT langsung ke session URI googleapis.com
+         *    (tanpa header Authorization — session URI sendiri yang
+         *    mengotorisasi sesi itu; token OAuth GAS TIDAK PERNAH dikirim
+         *    ke browser); 308 Resume Incomplete -> lanjut dari byte
+         *    terakhir menurut header Range; (c) finalize_drive_upload
+         *    via GAS -> tulis baris MEDIA_LIBRARY; (d) sukses -> toast +
+         *    bootstrapApp() seperti jalur lama.
+         *  Progress: teks persentase ditulis ke <p> di dalam
+         *  #upload-loading-state yang sudah ada (TIDAK perlu ubah
+         *  index.html). Error: toast memakai pesan persis dari server /
+         *  status HTTP chunk, BUKAN pesan generik.
+         *  CATATAN: fileId BARU diketahui setelah chunk terakhir (Drive
+         *  mengembalikannya di respons PUT final) — init hanya memberi
+         *  session URI; placeholder kosong dibuat GAS di init supaya
+         *  fileId sudah dikenal di depan dan file langsung lahir di
+         *  folder ContentPlan_Assets. Bila upload dibatalkan/gagal di
+         *  tengah jalan, placeholder kosong itu tetap ada di Drive
+         *  (tanpa baris MEDIA_LIBRARY) — hapus manual bila mengganggu.
+         *  RISIKO LIVE YANG BELUM TERUJI: PUT chunk lintas origin ke
+         *  googleapis.com memakai header Content-Range (preflight CORS).
+         *  Bila preflight ditolak browser, jalur ini gagal total dan
+         *  fallback-nya adalah chunk via GAS (lihat DEPLOY-NOTES.md). */
+        const DRIVE_UPLOAD_SMALL_MAX_BYTES = 3 * 1024 * 1024; /* 3 MB */
+        const DRIVE_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; /* 8 MB per PUT */
 
-            const reader = new FileReader();
-            reader.onload = async function(e) {
+        function setUploadProgressText(text) {
+            const box = document.getElementById('upload-loading-state');
+            if (!box) return;
+            const p = box.querySelector('p');
+            if (p) p.innerText = text;
+        }
+
+        function showUploadLoading(show) {
+            const idle = document.getElementById('upload-idle-state');
+            const loading = document.getElementById('upload-loading-state');
+            if (idle) idle.classList.toggle('hidden', show);
+            if (loading) loading.classList.toggle('hidden', !show);
+        }
+
+        /* Jalur lama, TIDAK DIUBAH perilakunya: FileReader -> base64 ->
+         * apiPost('upload_asset'). Dipisah jadi fungsi supaya jalur
+         * <= 3 MB di handleDriveFileUpload tetap terbaca sebagai kode
+         * lama yang sama. */
+        function uploadAssetLegacy(file, brandName) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onerror = function() { reject(new Error('Gagal membaca file di browser.')); };
+                reader.onload = async function(e) {
+                    try {
+                        const res = await apiPost('upload_asset', {
+                            base64Data: e.target.result,
+                            fileName: file.name,
+                            mimeType: file.type,
+                            brandName: brandName
+                        });
+                        resolve(res);
+                    } catch (err) {
+                        reject(err);
+                    }
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        /* Satu chunk PUT ke session URI. Mengembalikan { done, fileId,
+         * nextOffset }. 200/201 = chunk terakhir, body JSON berisi id
+         * file. 308 = belum selesai, header Range 'bytes=0-N' menandai
+         * byte terakhir yang sudah tersimpan. Status lain = throw
+         * dengan status HTTP + badan respons persis. */
+        async function putDriveChunk(uploadUrl, file, start, end) {
+            const res = await fetch(uploadUrl, {
+                method: 'PUT',
+                headers: { 'Content-Range': 'bytes ' + start + '-' + (end - 1) + '/' + file.size },
+                body: file.slice(start, end)
+            });
+            if (res.status === 200 || res.status === 201) {
+                let data = {};
+                try { data = await res.json(); } catch (e) { /* badan kosong: fileId diambil dari init/finalize */ }
+                return { done: true, fileId: data.id || '', nextOffset: file.size };
+            }
+            if (res.status === 308) {
+                const range = res.headers.get('Range') || res.headers.get('range') || '';
+                const m = range.match(/bytes=0-(\d+)/);
+                /* Tanpa header Range, anggap chunk ini tersimpan penuh
+                 * (perilaku standar Google bila chunk diterima utuh
+                 * namun respons 308 tetap dikirim). */
+                const nextOffset = m ? (parseInt(m[1], 10) + 1) : end;
+                return { done: false, fileId: '', nextOffset: nextOffset };
+            }
+            let bodyText = '';
+            try { bodyText = await res.text(); } catch (e) { /* abaikan */ }
+            throw new Error('HTTP ' + res.status + (bodyText ? ': ' + bodyText.slice(0, 200) : ''));
+        }
+
+        async function uploadAssetResumable(file, brandName) {
+            setUploadProgressText('Memulai sesi upload...');
+            const init = await apiPost('init_drive_upload', {
+                fileName: file.name,
+                mimeType: file.type,
+                fileSize: file.size
+            });
+            /* apiPost hanya mengembalikan JSON (tanpa status HTTP) —
+             * pesan error GAS/proxy ditampilkan verbatim di sini. */
+            if (!init.success) throw new Error(init.error || 'init_drive_upload gagal tanpa pesan error.');
+            if (!init.uploadUrl || !init.fileId) {
+                throw new Error('init_drive_upload tidak mengembalikan uploadUrl/fileId.');
+            }
+            let fileId = init.fileId;
+            let offset = 0;
+            while (offset < file.size) {
+                const end = Math.min(offset + DRIVE_UPLOAD_CHUNK_BYTES, file.size);
+                const step = await putDriveChunk(init.uploadUrl, file, offset, end);
+                offset = step.nextOffset;
+                if (step.done && step.fileId) fileId = step.fileId;
+                setUploadProgressText('Mengunggah ke Google Drive... ' + Math.round(offset / file.size * 100) + '%');
+            }
+            setUploadProgressText('Menyimpan ke Perpustakaan Aset...');
+            const fin = await apiPost('finalize_drive_upload', {
+                fileId: fileId,
+                fileName: file.name,
+                mimeType: file.type,
+                brandName: brandName
+            });
+            if (!fin.success) throw new Error(fin.error || 'finalize_drive_upload gagal tanpa pesan error.');
+            return fin;
+        }
+
+        async function handleDriveFileUpload(event) {
+            const input = event.target;
+            const file = input.files && input.files[0];
+            if (!file) return;
+            showUploadLoading(true);
+            setUploadProgressText('Mengunggah ke Google Drive...');
+            try {
                 const brandName = state.activeBrand === 'ALL' ? 'General' : state.activeBrand;
-                const res = await apiPost('upload_asset', {
-                    base64Data: e.target.result,
-                    fileName: file.name,
-                    mimeType: file.type,
-                    brandName
-                });
-                document.getElementById('upload-idle-state').classList.remove('hidden');
-                document.getElementById('upload-loading-state').classList.add('hidden');
+                let res;
+                if (file.size <= DRIVE_UPLOAD_SMALL_MAX_BYTES) {
+                    /* Jalur lama (base64 via Vercel) — perilaku sama
+                     * persis seperti sebelum Opsi C. */
+                    res = await uploadAssetLegacy(file, brandName);
+                } else {
+                    /* Jalur baru: resumable langsung ke Drive,
+                     * melewati batas body Vercel. */
+                    res = await uploadAssetResumable(file, brandName);
+                }
                 if (res.success) {
                     showToast("Aset berhasil diunggah ke Google Drive!");
                     bootstrapApp();
                 } else {
-                    showToast("Gagal upload: " + res.error, true);
+                    showToast("Gagal upload: " + (res.error || "Error"), true);
                 }
-            };
-            reader.readAsDataURL(file);
+            } catch (err) {
+                /* Pesan persis (status HTTP chunk / error GAS), bukan
+                 * pesan generik — supaya diagnosis live bisa dibaca
+                 * langsung dari toast. */
+                showToast("Gagal upload: " + (err && err.message ? err.message : String(err)), true);
+            } finally {
+                showUploadLoading(false);
+                setUploadProgressText('Mengunggah ke Google Drive...');
+                /* Supaya file yang sama bisa dipilih lagi setelah
+                 * gagal/berhasil (tanpa ini, change tidak terpicu
+                 * untuk file yang sama). */
+                if (input) input.value = '';
+            }
         }
 

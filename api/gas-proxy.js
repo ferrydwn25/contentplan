@@ -38,6 +38,11 @@ const POST_ACTION_ALLOWLIST = [
   "ai_caption",
   "save_composer_post",
   "upload_asset",
+  /* Opsi C (4 Des 2026): init/finalize upload resumable. WAJIB ada di
+   * sini — tanpa ini proxy mengembalikan 403 dan frontend baru gagal
+   * di langkah pertama untuk SEMUA file > 3 MB. */
+  "init_drive_upload",
+  "finalize_drive_upload",
   "toggle_slot",
   "delete_slot",
   "add_slot",
