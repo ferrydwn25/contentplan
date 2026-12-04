@@ -544,9 +544,33 @@
             throw new Error('HTTP ' + res.status + (bodyText ? ': ' + bodyText.slice(0, 200) : ''));
         }
 
+        /* PERBAIKAN 4 Des 2026 (init "Failed to fetch"): panggilan ke GAS
+         * bisa melebihi batas ~10 detik fungsi Vercel saat GAS cold start
+         * (init = validate_session + init_drive_upload, 2 panggilan GAS
+         * berurutan; finalize juga 2). Percobaan pertama menghangatkan
+         * GAS walau responsnya hilang, jadi ulangi sampai 3x dengan jeda
+         * 2 detik HANYA bila gagal di tingkat jaringan (fetch/timeout/
+         * 502/503/504) — error aplikasi GAS (mis. file tidak ditemukan)
+         * langsung dilempar tanpa retry. Setiap init membuat satu file
+         * placeholder kosong di Drive; yang tidak terpakai dibersihkan
+         * manual berkala. */
+        async function apiPostWithRetry_(action, body, tries) {
+            const maxTries = tries || 3;
+            let last = null;
+            for (let i = 0; i < maxTries; i++) {
+                const res = await apiPost(action, body);
+                if (res.success) return res;
+                last = res;
+                const msg = String(res.error || '');
+                if (!/Failed to fetch|timeout|NetworkError|network|502|503|504/i.test(msg)) break;
+                if (i < maxTries - 1) await new Promise(r => setTimeout(r, 2000));
+            }
+            return last;
+        }
+
         async function uploadAssetResumable(file, brandName) {
             setUploadProgressText('Memulai sesi upload...');
-            const init = await apiPost('init_drive_upload', {
+            const init = await apiPostWithRetry_('init_drive_upload', {
                 fileName: file.name,
                 mimeType: file.type,
                 fileSize: file.size
@@ -567,7 +591,7 @@
                 setUploadProgressText('Mengunggah ke Google Drive... ' + Math.round(offset / file.size * 100) + '%');
             }
             setUploadProgressText('Menyimpan ke Perpustakaan Aset...');
-            const fin = await apiPost('finalize_drive_upload', {
+            const fin = await apiPostWithRetry_('finalize_drive_upload', {
                 fileId: fileId,
                 fileName: file.name,
                 mimeType: file.type,
