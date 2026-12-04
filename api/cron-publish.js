@@ -38,6 +38,26 @@
  *   dihapus; GAS mempertahankannya hanya untuk kompatibilitas mundur.
  * - Token (access token YouTube, token Drive dari GAS, GAS_API_SECRET)
  *   TIDAK PERNAH ditulis ke log — log hanya content_id + reason.
+ *
+ * VIDEO BESAR / LARGE-VIDEO WORKER (4 Des 2026; keputusan Ferry 10:29 WIB):
+ * - Video > 100 MB (LARGE_VIDEO_BYTES, sama dengan MAX_MEDIA_BYTES di
+ *   Config.gs) TIDAK PERNAH diunggah dispatcher ini: fungsi Vercel
+ *   max 60 dtk tidak akan pernah selesai mengunggah 1-5 GB.
+ * - Setelah sumber video didapat (langkah 6) dan SEBELUM sesi resumable
+ *   dibuka (langkah 7), publishYouTube memeriksa source.fileSize: bila
+ *   > LARGE_VIDEO_BYTES, dispatcher menandai baris itu via
+ *   mark_large_upload (GAS, best effort) lalu mengembalikan reason
+ *   "large_video_queued" — handler menghitungnya sebagai skipped
+ *   (BUKAN failed) dan TIDAK memanggil mark_publish_result untuknya.
+ *   Worker GitHub Actions mengambil antrean itu via
+ *   get_large_upload_queue di GAS dan mengunggahnya sendiri.
+ * - Refresh token di langkah 5 SENGAJA tetap jalan SEBELUM pemeriksaan
+ *   ukuran: cron tiap jam yang me-refresh token inilah yang menjaga
+ *   token tetap segar untuk get_youtube_access_token worker.
+ * - Video yang diantrekan tetap berstatus Ready dengan
+ *   publish_attempts tidak berubah, jadi due_posts akan terus
+ *   mengembalikannya tiap jam sampai worker mengklaimnya (status
+ *   Uploading) — penanda large_upload=true yang membedakan jalur ini.
  */
 
 import { ensureFreshToken } from "./lib/refreshToken.js";
@@ -45,6 +65,11 @@ import { ensureFreshToken } from "./lib/refreshToken.js";
 /* Ukuran chunk streaming upload (8 MB): paling banyak satu chunk yang
  * ditahan di memori pada satu waktu. */
 const CHUNK_SIZE = 8 * 1024 * 1024;
+/* Ambang video besar (100 MB, sama dengan MAX_MEDIA_BYTES di Config.gs):
+ * video di atas ambang ini TIDAK PERNAH diunggah dispatcher — dispatcher
+ * menandainya via mark_large_upload dan mengantrekannya ke worker
+ * GitHub Actions (lihat publishYouTube langkah 6b). */
+const LARGE_VIDEO_BYTES = 100 * 1024 * 1024;
 /* Timeout: resolve sumber dari GAS 10 dtk, buka sesi + tiap chunk 20 dtk. */
 const GAS_TIMEOUT_MS = 10000;
 const UPLOAD_TIMEOUT_MS = 20000;
@@ -184,6 +209,25 @@ async function markPublishResult(gasUrl, apiSecret, payload) {
     }
   } catch (e) {
     console.error(`cron-publish mark gagal ${payload.content_id}:`, e.message);
+  }
+}
+
+/* Tandai SATU posting sebagai video besar (large_upload=true) supaya
+ * worker GitHub Actions mengambilnya dari antrean GAS. Best effort:
+ * gagal menandai TIDAK menggagalkan cron dan TIDAK PERNAH throw —
+ * hanya dicatat ke log (mirip markPublishResult). */
+async function markLargeUpload(gasUrl, apiSecret, contentId) {
+  try {
+    const { res, data } = await fetchJsonWithTimeout(gasUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret: apiSecret, action: "mark_large_upload", content_id: contentId })
+    }, GAS_TIMEOUT_MS);
+    if (!res.ok || !data || data.success === false) {
+      console.error(`cron-publish mark_large_upload gagal ${contentId}:`, "HTTP " + res.status);
+    }
+  } catch (e) {
+    console.error(`cron-publish mark_large_upload gagal ${contentId}:`, e.message);
   }
 }
 
@@ -500,6 +544,16 @@ async function publishYouTube(post, ctx) {
   if (!source.ok) {
     return { ok: false, reason: source.reason, detail: source.detail, retryable: source.retryable };
   }
+  /* 6b. Video besar: JANGAN coba diunggah dispatcher (fungsi Vercel
+   * max 60 dtk). Tandai large_upload (best effort) lalu antrekan ke
+   * worker GitHub Actions. Refresh token di langkah 5 SENGAJA sudah
+   * jalan sebelum pemeriksaan ini — cron tiap jam itulah yang menjaga
+   * token tetap segar untuk get_youtube_access_token worker. */
+  if (source.fileSize > LARGE_VIDEO_BYTES) {
+    await markLargeUpload(ctx.gasUrl, ctx.apiSecret, post.content_id);
+    const mb = (source.fileSize / (1024 * 1024)).toFixed(1);
+    return { ok: false, reason: "large_video_queued", detail: `Video ${mb} MB (> 100 MB) diantrekan ke worker GitHub Actions.`, retryable: false };
+  }
   /* 7. Buka sesi resumable upload. */
   const init = await initiateYouTubeUpload(accessToken, meta, source.mimeType, source.fileSize);
   if (!init.ok) {
@@ -600,7 +654,7 @@ export default async function handler(req, res) {
     const skipped = [];
     for (const post of dueData.duePosts) {
       const result = await publishPost(post, ctx);
-      const isSkip = !result.ok && (result.reason === "already_published" || result.reason === "publish_belum_diimplementasikan");
+      const isSkip = !result.ok && (result.reason === "already_published" || result.reason === "publish_belum_diimplementasikan" || result.reason === "large_video_queued");
       const retryable = result.ok ? false : (result.retryable === undefined ? isRetryable(result.reason) : !!result.retryable);
       if (result.ok) {
         published.push(post.content_id);
@@ -615,8 +669,12 @@ export default async function handler(req, res) {
       // 3. Tandai hasil per posting SEGERA setelah percobaan — kecuali
       //    yang dilewati tanpa percobaan (already_published: GAS sudah
       //    punya platform_post_id-nya; belum diimplementasikan: tidak
-      //    ada percobaan sama sekali). Gagal menandai hanya dicatat ke
-      //    log oleh markPublishResult; tidak ada jalur penanda lain.
+      //    ada percobaan sama sekali; large_video_queued: video besar
+      //    sudah ditandai large_upload=true oleh publishYouTube dan
+      //    menjadi urusan worker — mark_publish_result TIDAK dipanggil
+      //    supaya status tetap Ready dan publish_attempts tidak naik).
+      //    Gagal menandai hanya dicatat ke log oleh markPublishResult;
+      //    tidak ada jalur penanda lain.
       if (result.ok || !isSkip) {
         const status = result.ok ? "Published" : (retryable ? "Retry" : "Failed");
         const detail = result.detail ? String(result.detail) : "";
