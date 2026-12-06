@@ -608,9 +608,30 @@ export default async function handler(req, res) {
     const hourPrefix = nowWIB.toISOString().split("T")[1].substring(0, 2);
 
     // 1. Ambil daftar konten yang siap tayang di jam ini dari GAS
+    //    PERBAIKAN 7 Des 2026: due_posts memakai timeout 10 detik
+    //    (GAS_TIMEOUT_MS) + coba sekali lagi dengan jeda 2 detik —
+    //    cerminan pola token-fetch di bawah (1b). Plain fetch tanpa
+    //    timeout sebelumnya mati dengan error "terminated" saat koneksi
+    //    ke GAS putus (cold start) dan tidak ada posting yang diproses.
     const checkUrl = `${GAS_URL}?api=due_posts&date=${dateStr}&hour=${hourPrefix}&secret=${encodeURIComponent(API_SECRET)}`;
-    const dueRes = await fetch(checkUrl, { redirect: "follow" });
-    const dueText = await dueRes.text();
+    let dueText = null;
+    let dueFetchError = null;
+    for (let attempt = 0; attempt < 2 && dueText === null; attempt++) {
+      try {
+        const { text } = await fetchJsonWithTimeout(checkUrl, { redirect: "follow" }, GAS_TIMEOUT_MS);
+        dueText = text;
+      } catch (e) {
+        dueFetchError = e;
+        console.error(`cron-publish due_posts gagal (percobaan ${attempt + 1}/2):`, e.message);
+        if (attempt === 0) await new Promise(r => setTimeout(r, 2000));
+      }
+    }
+    if (dueText === null) {
+      const detail = dueFetchError && dueFetchError.name === "AbortError"
+        ? "timeout " + (GAS_TIMEOUT_MS / 1000) + " detik"
+        : (dueFetchError ? dueFetchError.message : "tidak diketahui");
+      return res.status(500).json({ success: false, error: "GAS tidak dapat dihubungi (due_posts gagal 2x): " + detail });
+    }
     let dueData;
     try {
       dueData = JSON.parse(dueText);
