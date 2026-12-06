@@ -291,7 +291,11 @@ async function initiateYouTubeUpload(accessToken, meta, mimeType, fileSize) {
   } catch (e) {
     return { ok: false, reason: "gagal_memulai_upload_youtube", detail: truncate(e.name === "AbortError" ? "timeout " + (UPLOAD_TIMEOUT_MS / 1000) + " detik" : e.message, 300), retryable: true };
   }
-  text = await res.text();
+  try {
+    text = await res.text();
+  } catch (e) {
+    return { ok: false, reason: "gagal_memulai_upload_youtube", detail: truncate(e.message, 300), retryable: true };
+  }
   if (res.status === 200) {
     const sessionUri = res.headers.get("location");
     if (!sessionUri) {
@@ -343,7 +347,11 @@ async function uploadChunk(sessionUri, chunk, start, total) {
     } catch (e) {
       return { fail: { reason: "gagal_upload_video_youtube", detail: truncate(e.name === "AbortError" ? "timeout " + (UPLOAD_TIMEOUT_MS / 1000) + " detik per chunk" : e.message, 300), retryable: true } };
     }
-    text = await res.text();
+    try {
+      text = await res.text();
+    } catch (e) {
+      return { fail: { reason: "gagal_upload_video_youtube", detail: truncate(e.message, 300), retryable: true } };
+    }
     if (res.status === 200 || res.status === 201) {
       let videoId = "";
       try { videoId = JSON.parse(text).id || ""; } catch (e) { videoId = ""; }
