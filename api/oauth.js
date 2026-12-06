@@ -190,6 +190,8 @@ export default async function handler(req, res) {
         });
         const tokenData = await tokenRes.json();
         if (tokenData.error_message) throw new Error(`Gagal_tukar_token_Threads_HTTP${tokenRes.status}_${String(tokenData.error_message).slice(0, 120)}`);
+        if (!tokenData.access_token) throw new Error("Gagal_tukar_token_Threads_tanpa_access_token");
+        accessToken = tokenData.access_token;
 
         // Token dari authorization_code HANYA berumur 1 jam (short-lived).
         // WAJIB ditukar ke long-lived (60 hari) via th_exchange_token —
