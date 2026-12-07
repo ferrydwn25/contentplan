@@ -259,6 +259,7 @@ export default async function handler(req, res) {
         {
           content_id: contentId,
           brand_name: brandName,
+          platform: "YouTube",
           caption,
           content_title: title,
           video_url: videoUrl,
