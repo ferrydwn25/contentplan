@@ -327,16 +327,33 @@
                     showToast(`Tersimpan! Jadwal: ${res.scheduled_date || payload.scheduled_date} jam ${res.scheduled_time || payload.scheduled_time}`);
                 }
                 await bootstrapApp();
-                /* Reset form ke post baru: tanpa ini, bootstrapApp() di
-                 * atas membangun ulang dropdown brand
-                 * (populateBrandDropdowns) sehingga comp-brand kembali
-                 * ke opsi pertama ("Roblox | Story") sementara
-                 * judul/caption/tanggal/jam masih berisi post yang baru
-                 * disimpan — form menampilkan brand yang salah dan
-                 * simpan ulang akan menduplikasi post dengan brand
-                 * yang salah. */
-                openNewComposerPost();
-                navigate('calendar');
+                /* (8 Des 2026) Terbitkan Sekarang: JANGAN reset form +
+                 * pindah ke kalender setelah simpan — tombol publish butuh
+                 * comp-id postingan yang baru disimpan, dan reset itulah
+                 * yang membuat klik pertama gagal ("Simpan postingan
+                 * dulu"). Pulihkan comp-id dari respons GAS
+                 * (data.content_id) atau dari data lokal yang baru
+                 * disinkronkan, lalu biarkan composer tetap menampilkan
+                 * postingan tersimpan itu (brand dikembalikan ke brand
+                 * yang disimpan karena bootstrapApp membangun ulang
+                 * dropdown brand). Bila comp-id tidak ketemu, pakai
+                 * perilaku lama (reset + kalender). */
+                const savedBrand = payload.brand_name;
+                let savedId = (res.data && res.data.content_id) || res.content_id || payload.content_id || "";
+                if (!savedId) {
+                    const found = getNormalizedContents().find(c =>
+                        String(c.brand_name || "") === savedBrand &&
+                        String(c.content_title || "").trim() === (payload.content_title || "") &&
+                        String(c.scheduled_date || "") === (payload.scheduled_date || ""));
+                    if (found) savedId = String(found.content_id || "");
+                }
+                if (savedId) {
+                    document.getElementById('comp-id').value = savedId;
+                    document.getElementById('comp-brand').value = savedBrand;
+                } else {
+                    openNewComposerPost();
+                    navigate('calendar');
+                }
             } else {
                 showToast("Gagal menyimpan: " + (res.error || "Error"), true);
             }
