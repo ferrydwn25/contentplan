@@ -342,6 +342,69 @@
             }
         }
 
+        /* Terbitkan Sekarang (7 Des 2026) - tombol publish manual dari
+         * dashboard: mengirim postingan tersimpan ke /api/publish tanpa
+         * menunggu cron. Postingan HARUS sudah tersimpan dulu (comp-id
+         * terisi) supaya hasilnya bisa ditandai di Sheet dan cron tidak
+         * menerbitkan duplikat. Bila belum tersimpan, minta simpan dulu. */
+        async function publishNowFromComposer() {
+            const contentId = document.getElementById('comp-id').value;
+            if (!contentId) return showToast("Simpan postingan dulu (Simpan Jadwal Ini), lalu tekan Terbitkan Sekarang.", true);
+            const platform = document.getElementById('comp-platform').value;
+            /* Idempotensi: kirim platform_post_id + publish_attempts yang
+             * tersimpan supaya klik kedua tidak menerbitkan duplikat. */
+            const savedPost = getNormalizedContents().find(c => String(c.content_id) === String(contentId)) || {};
+            const payload = {
+                content_id: contentId,
+                platform_post_id: savedPost.platform_post_id || "",
+                publish_attempts: savedPost.publish_attempts || 0,
+                brand_name: document.getElementById('comp-brand').value,
+                platform: platform,
+                content_title: document.getElementById('comp-title').value.trim(),
+                caption: document.getElementById('comp-caption').value,
+                thumbnail_url: document.getElementById('comp-thumb-url').value,
+                video_url: selectedComposerVideoUrl(),
+                youtube_privacy: document.getElementById('comp-youtube-privacy').value || "private",
+                made_for_kids: document.getElementById('comp-made-for-kids').checked
+            };
+            if (!payload.brand_name) return showToast("Pilih atau buat brand dulu!", true);
+            if (platform === "YouTube" && !payload.video_url) return showToast("Pilih video dulu untuk YouTube!", true);
+            if (platform === "Threads" && !payload.caption.trim()) return showToast("Caption tidak boleh kosong untuk Threads!", true);
+            if (platform === "TikTok" && !payload.video_url) return showToast("Pilih video dulu untuk TikTok!", true);
+            if (platform === "Instagram" && !payload.thumbnail_url && !payload.video_url) return showToast("Pilih gambar atau video dulu untuk Instagram!", true);
+
+            const btn = document.getElementById('btn-publish-now');
+            const origText = btn.innerHTML;
+            btn.innerText = "Menerbitkan...";
+            btn.disabled = true;
+            let res;
+            try {
+                const r = await fetch('/api/publish', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ...payload, session_token: getSessionToken() })
+                });
+                res = await r.json();
+            } catch (e) {
+                res = { success: false, error: "gagal_menghubungi_server" };
+            }
+            btn.innerHTML = origText;
+            btn.disabled = false;
+
+            if (res.success && res.status === "Published") {
+                showToast(`Terbit di ${platform}!`);
+                await bootstrapApp();
+            } else if (res.success && res.status === "Queued") {
+                showToast("Video lebih dari 100 MB, masuk antrean worker dan diterbitkan di sana.");
+                await bootstrapApp();
+            } else if (res.success && res.status === "Processing") {
+                showToast("Video masih diproses TikTok, cek lagi beberapa saat lagi.");
+                await bootstrapApp();
+            } else {
+                showToast("Gagal menerbitkan: " + (res.publish_error || res.error || "Error"), true);
+            }
+        }
+
         function populateComposerAssetDropdown() {
             const sel = document.getElementById('comp-asset-select');
             if (!sel) return;
