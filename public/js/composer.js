@@ -307,11 +307,23 @@
             btn.innerText = "Menyimpan...";
             btn.disabled = true;
 
+            /* (8 Des 2026) Jangan biarkan Terbitkan Sekarang ditekan
+             * sebelum simpan + sinkronisasi selesai — comp-id baru
+             * terisi setelah itu, dan klik yang terlalu cepat itulah
+             * yang ditolak ("Simpan postingan dulu") pada tes 8 Des
+             * 01:12 WIB. */
+            const publishBtn = document.getElementById('btn-publish-now');
+            if (publishBtn) publishBtn.disabled = true;
+
             const res = await apiPost('save_composer_post', { payload, autoQueue });
             btn.innerHTML = origText;
             btn.disabled = false;
 
             if (res.success) {
+                /* Isi comp-id secepatnya dari respons GAS supaya tombol
+                 * publish bisa dipakai begitu simpan selesai. */
+                const quickId = (res.data && res.data.content_id) || res.content_id || payload.content_id || "";
+                if (quickId) document.getElementById('comp-id').value = quickId;
                 if (autoQueue) {
                     if (res.autoQueued) {
                         showToast(`Dijadwalkan ke slot berikutnya: ${res.scheduled_date} jam ${res.scheduled_time}`);
@@ -354,7 +366,9 @@
                     openNewComposerPost();
                     navigate('calendar');
                 }
+                if (publishBtn) publishBtn.disabled = false;
             } else {
+                if (publishBtn) publishBtn.disabled = false;
                 showToast("Gagal menyimpan: " + (res.error || "Error"), true);
             }
         }
