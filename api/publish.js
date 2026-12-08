@@ -347,13 +347,13 @@ export default async function handler(req, res) {
         accessToken,
         openId,
         title,
-        /* WAJIB minta PUBLIC_TO_EVERYONE: tanpa privacyLevel, modul
-         * tiktokPublish.js default ke SELF_ONLY (privat) karena
-         * SELF_ONLY selalu ada di opsi kreator — semua brief TikTok
-         * Retra minta Public. Bila aplikasi TikTok belum lolos audit,
-         * TikTok menolak dengan privacy_level_tidak_diizinkan yang
-         * jelas, bukan diam-diam terbit privat (8 Des 2026). */
-        privacyLevel: "PUBLIC_TO_EVERYONE",
+        /* SEMENTARA SELF_ONLY (privat): aplikasi TikTok ContentPlanz
+         * belum lolos audit, TikTok menolak PUBLIC_TO_EVERYONE dengan
+         * unaudited_client_can_only_post_to_private_accounts (8 Des
+         * 2026). Keputusan Ferry 9 Des 00:06 WIB: terbit privat dulu
+         * via API, lalu flip ke Public manual di aplikasi TikTok.
+         * KEMBALIKAN ke PUBLIC_TO_EVERYONE begitu audit TikTok lolos. */
+        privacyLevel: "SELF_ONLY",
         ...(driveSource
           ? { driveDownloadUrl: driveSource.downloadUrl, driveAccessToken: driveSource.accessToken, videoSize: driveSource.fileSize, videoMimeType: driveSource.mimeType }
           : { publicVideoUrl: videoUrl })
