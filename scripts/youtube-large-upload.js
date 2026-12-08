@@ -601,7 +601,7 @@ async function main() {
     const fetchYouTubeToken = async () => {
       let data;
       try {
-        data = await gasPost('get_youtube_access_token', { brand_name: job.brand_name });
+        data = await gasPost('get_youtube_access_token', { brand_name: job.brand_name, youtube_conn_id: job.youtube_conn_id || '', content_id: contentId });
       } catch (e) {
         throw new UploadError('token_fetch_failed', truncate(e.message, 300), true);
       }
