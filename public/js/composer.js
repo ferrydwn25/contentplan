@@ -79,6 +79,11 @@
             setComposerVideo("");
             document.getElementById('comp-youtube-privacy').value = "private";
             document.getElementById('comp-made-for-kids').checked = false;
+            /* Multi-channel YouTube (8 Des 2026): post baru selalu
+             * mulai dari channel pertama — reset pilihan supaya tidak
+             * mewarisi channel postingan sebelumnya. */
+            const ytSelNew = document.getElementById('comp-youtube-conn');
+            if (ytSelNew) ytSelNew.value = "";
             document.getElementById('comp-status').value = "Ready";
             document.getElementById('comp-date').value = localDateStr(new Date());
             document.getElementById('comp-time').value = "19:00";
@@ -120,6 +125,14 @@
             setComposerVideo(c.video_url || "");
             document.getElementById('comp-youtube-privacy').value = c.youtube_privacy || "private";
             document.getElementById('comp-made-for-kids').checked = c.made_for_kids === true || c.made_for_kids === "true";
+            /* Multi-channel YouTube (8 Des 2026): pulihkan pilihan
+             * channel tersimpan. Refresh dulu supaya opsi sudah ada,
+             * lalu set nilainya (updateLivePreview di bawah akan
+             * mempertahankannya; bila koneksinya sudah tidak ada,
+             * opsi "koneksi tidak ditemukan" yang tampil). */
+            refreshComposerYouTubeChannelPicker();
+            const ytSel = document.getElementById('comp-youtube-conn');
+            if (ytSel && c.youtube_conn_id) ytSel.value = c.youtube_conn_id;
             /* Grup A: tanggal/jam form = nilai Sheet yang sebenarnya. Post
              * tanpa tanggal -> form tanggal kosong (sebelumnya terisi
              * harfiah 'undefined'); tanpa jam -> jam kosong (sebelumnya
@@ -152,6 +165,10 @@
         }
 
         function updateLivePreview() {
+            /* Multi-channel YouTube (8 Des 2026): segarkan dropdown
+             * channel setiap kali pratinjau diperbarui (brand/platform
+             * bisa berubah) — pilihan yang sudah ada dipertahankan. */
+            refreshComposerYouTubeChannelPicker();
             const brand = document.getElementById('comp-brand').value || "Brand";
             const platform = document.getElementById('comp-platform').value || "YouTube";
             const title = document.getElementById('comp-title').value || "Judul / Hook konten...";
@@ -299,6 +316,11 @@
                 scheduled_date: document.getElementById('comp-date').value,
                 scheduled_time: document.getElementById('comp-time').value
             };
+            /* Multi-channel YouTube (8 Des 2026): kirim conn_id channel
+             * yang dipilih HANYA bila dropdown tampil (brand >1 channel).
+             * Brand 1 channel: field tidak dikirim, perilaku lama. */
+            const ytConnId = selectedComposerYouTubeConnId();
+            if (ytConnId) payload.youtube_conn_id = ytConnId;
             if (!payload.brand_name) return showToast("Pilih atau buat brand dulu!", true);
             if (!payload.content_title) return showToast("Judul / Hook tidak boleh kosong!", true);
 
@@ -398,6 +420,11 @@
                 youtube_privacy: document.getElementById('comp-youtube-privacy').value || "private",
                 made_for_kids: document.getElementById('comp-made-for-kids').checked
             };
+            /* Multi-channel YouTube (8 Des 2026): teruskan pilihan
+             * channel — dari dropdown bila tampil, kalau tidak dari
+             * nilai tersimpan di postingan. */
+            const ytConnId = selectedComposerYouTubeConnId() || String(savedPost.youtube_conn_id || "");
+            if (ytConnId) payload.youtube_conn_id = ytConnId;
             if (!payload.brand_name) return showToast("Pilih atau buat brand dulu!", true);
             if (platform === "YouTube" && !payload.video_url) return showToast("Pilih video dulu untuk YouTube!", true);
             if (platform === "Threads" && !payload.caption.trim()) return showToast("Caption tidak boleh kosong untuk Threads!", true);
@@ -500,6 +527,61 @@
             if (!sel) return "";
             const v = sel.value || "";
             return v === '__upload__' ? "" : v;
+        }
+
+        /* Pemilih channel YouTube (8 Des 2026, multi-channel): brand
+         * dengan >1 koneksi YouTube di state.connections menampilkan
+         * dropdown #comp-youtube-conn; brand dengan 1 koneksi (atau
+         * platform bukan YouTube) menyembunyikannya dan perilaku lama
+         * berlaku (tanpa field youtube_conn_id di payload). Label opsi
+         * = username koneksi (judul channel asli dari API YouTube).
+         * Pilihan dipertahankan bila dropdown dibangun ulang (mis.
+         * setelah bootstrapApp). */
+        function getComposerYouTubeConns() {
+            const brand = (document.getElementById('comp-brand') || {}).value || "";
+            return (state.connections || []).filter(c =>
+                String(c.platform || "") === "YouTube" &&
+                String(c.brand_name || "") === brand);
+        }
+
+        function refreshComposerYouTubeChannelPicker() {
+            const row = document.getElementById('comp-channel-row');
+            const sel = document.getElementById('comp-youtube-conn');
+            if (!row || !sel) return;
+            const platform = (document.getElementById('comp-platform') || {}).value || "YouTube";
+            const conns = getComposerYouTubeConns();
+            const prev = sel.value || "";
+            if (platform !== "YouTube" || conns.length <= 1) {
+                row.classList.add('hidden');
+                sel.innerHTML = '';
+                return;
+            }
+            row.classList.remove('hidden');
+            sel.innerHTML = '';
+            conns.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.conn_id || "";
+                opt.textContent = c.username || c.platform_user_id || "Channel YouTube";
+                sel.appendChild(opt);
+            });
+            /* Pilihan tersimpan yang koneksinya sudah tidak ada (mis.
+             * diputus di Pengaturan): pertahankan sebagai opsi supaya
+             * pilihan tidak hilang diam-diam — publish akan gagal
+             * dengan pesan jelas dan pengguna memilih ulang. */
+            if (prev && !conns.some(c => String(c.conn_id) === prev)) {
+                const opt = document.createElement('option');
+                opt.value = prev;
+                opt.textContent = "Channel terpilih (koneksi tidak ditemukan)";
+                sel.appendChild(opt);
+            }
+            if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+        }
+
+        function selectedComposerYouTubeConnId() {
+            const row = document.getElementById('comp-channel-row');
+            const sel = document.getElementById('comp-youtube-conn');
+            if (!row || row.classList.contains('hidden') || !sel) return "";
+            return sel.value || "";
         }
 
         function setComposerVideo(url) {

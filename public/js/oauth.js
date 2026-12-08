@@ -182,17 +182,37 @@
 
             platforms.forEach(p => {
                 const liveStatus = getLiveOAuthStatus(p);
-                const conn = liveStatus.conns.find(c =>
+                /* Multi-channel (8 Des 2026): SATU kartu per koneksi,
+                 * bukan satu kartu per platform — dua channel YouTube
+                 * brand yang sama tampil sebagai dua kartu terpisah dan
+                 * bisa diputus / dihubungkan ulang sendiri-sendiri.
+                 * Status live tetap per platform (lihat
+                 * getLiveOAuthStatus); tiap kartu memakai username
+                 * koneksinya sendiri. */
+                const matching = liveStatus.conns.filter(c =>
                     state.activeBrand === 'ALL' || c.brand_name === state.activeBrand
-                ) || null;
+                );
+                if (matching.length === 0) {
+                    container.innerHTML += `
+                        <div class="apple-card p-6 flex flex-col justify-between gap-4">
+                            <div class="flex justify-between items-center gap-2">
+                                <h4 class="font-bold text-base text-gray-900">Koneksi ${p}</h4>
+                                <button type="button" onclick="connectOAuthPlatform('${p}')" class="bg-gray-900 text-white px-4 py-2 rounded-full text-xs font-bold cursor-pointer">Hubungkan ${p}</button>
+                            </div>
+                            <p class="text-xs font-bold text-gray-500">Belum terhubung</p>
+                            <p class="text-xs text-gray-500 leading-relaxed">
+                                Sekali tersambung via OAuth 2.0, sistem otomatis menarik feeds, metrik analitik, komentar masuk, dan auto-publish sesuai slot jadwal.
+                            </p>
+                        </div>
+                    `;
+                    return;
+                }
+                matching.forEach(conn => {
                 /* Status live (lihat getLiveOAuthStatus): Sheet "Connected"
                  * saja tidak cukup untuk menampilkan "Terhubung". */
                 let statusHtml = '';
                 let actionHtml = '';
-                if (!conn) {
-                    statusHtml = `<p class="text-xs font-bold text-gray-500">Belum terhubung</p>`;
-                    actionHtml = `<button type="button" onclick="connectOAuthPlatform('${p}')" class="bg-gray-900 text-white px-4 py-2 rounded-full text-xs font-bold cursor-pointer">Hubungkan ${p}</button>`;
-                } else if (liveStatus.state === 'live') {
+                if (liveStatus.state === 'live') {
                     statusHtml = `<p class="text-xs font-bold text-green-700">✓ Terhubung (${esc(conn.username)}) — token terverifikasi API</p>`;
                     actionHtml = `<button type="button" onclick="disconnectOAuth('${conn.conn_id}', '${p}')" class="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer">Putuskan Hubungan</button>`;
                 } else if (liveStatus.state === 'expired') {
@@ -212,7 +232,7 @@
                 container.innerHTML += `
                     <div class="apple-card p-6 flex flex-col justify-between gap-4">
                         <div class="flex justify-between items-center gap-2">
-                            <h4 class="font-bold text-base text-gray-900">Koneksi ${p}</h4>
+                            <h4 class="font-bold text-base text-gray-900">Koneksi ${p} — ${esc(conn.username || '')}</h4>
                             ${actionHtml}
                         </div>
                         ${statusHtml}
@@ -221,5 +241,6 @@
                         </p>
                     </div>
                 `;
+                });
             });
         }

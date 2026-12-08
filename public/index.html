@@ -346,6 +346,17 @@
                             </div>
                         </div>
 
+                        <!-- Pemilih channel YouTube (8 Des 2026, multi-channel):
+                             hanya tampil bila platform YouTube dan brand aktif
+                             punya >1 koneksi YouTube (diatur refreshComposerYouTubeChannelPicker
+                             di public/js/composer.js). Brand 1 channel: tetap
+                             tersembunyi, perilaku lama. -->
+                        <div id="comp-channel-row" class="hidden">
+                            <label class="apple-label">Channel YouTube</label>
+                            <select id="comp-youtube-conn" class="apple-input text-xs font-bold"></select>
+                            <p class="text-[10px] text-gray-400 mt-1">Brand ini punya lebih dari satu channel YouTube — pilih channel tujuan video ini.</p>
+                        </div>
+
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="apple-label">Pilar Konten</label>
