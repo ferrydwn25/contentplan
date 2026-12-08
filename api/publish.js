@@ -327,16 +327,21 @@ export default async function handler(req, res) {
       const openId = String(conn.platform_user_id || "");
       if (!openId) return fail(res, "open_id_tidak_ada");
       let driveSource = null;
-      if (isPublicUrl(videoUrl)) {
-        driveSource = null;
-      } else {
-        const fileId = parseDriveFileId(videoUrl);
-        if (!fileId) return fail(res, "video_url_tidak_valid");
-        const src = await resolveYouTubeSource(GAS_URL, API_SECRET, fileId);
+      /* Cek ID file Drive DULU: link drive.google.com/file/d/<id> adalah
+       * URL http(s) sehingga isPublicUrl() menganggapnya URL publik dan
+       * jalur FILE_UPLOAD tidak pernah terpakai — TikTok malah menerima
+       * PULL_FROM_URL ke drive.google.com dan menolak dengan
+       * url_ownership_unverified (8 Des 2026, Glimme). PULL_FROM_URL
+       * hanya untuk URL publik non-Drive. */
+      const driveFileId = parseDriveFileId(videoUrl);
+      if (driveFileId) {
+        const src = await resolveYouTubeSource(GAS_URL, API_SECRET, driveFileId);
         if (!src.ok) {
           return fail(res, src.reason || "gagal_mengambil_video_dari_drive", { publish_error: src.detail || "", retryable: !!src.retryable });
         }
         driveSource = src;
+      } else if (!isPublicUrl(videoUrl)) {
+        return fail(res, "video_url_tidak_valid");
       }
       const out = await publishTikTokVideo({
         accessToken,
