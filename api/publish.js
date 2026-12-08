@@ -45,12 +45,18 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
 }
 
 async function forwardToGas(GAS_URL, body) {
-  const gasRes = await fetch(GAS_URL, {
+  /* Timeout 15 dtk: fetch mentah tanpa timeout membuat /api/publish
+   * menggantung selamanya saat GAS cold start (9 Des 00:08 WIB:
+   * 6x klik Terbitkan diam-diam gagal, baris sheet tak tersentuh)
+   * — frontend tidak menampilkan apa-apa. Dengan timeout, GAS yang
+   * lambat menghasilkan error jelas yang bisa di-toast + di-retry
+   * saat GAS hangat. */
+  const gasRes = await fetchWithTimeout(GAS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     redirect: "follow"
-  });
+  }, 15000);
   const text = await gasRes.text();
   try {
     return { status: gasRes.ok ? 200 : 502, data: JSON.parse(text) };
@@ -70,6 +76,9 @@ async function isSessionValid(GAS_URL, API_SECRET, sessionToken) {
     });
     return !!(data && data.success === true);
   } catch (e) {
+    /* Timeout GAS (AbortError) bukan sesi tidak valid: lempar lagi
+     * supaya handler mengembalikan error jelas via fail(), bukan 401. */
+    if (e && e.name === "AbortError") throw new Error("gas_timeout");
     return false;
   }
 }
@@ -203,7 +212,16 @@ export default async function handler(req, res) {
   }
 
   /* 1. Sesi wajib valid. */
-  if (!(await isSessionValid(GAS_URL, API_SECRET, body.session_token))) {
+  let sessionOk = false;
+  try {
+    sessionOk = await isSessionValid(GAS_URL, API_SECRET, body.session_token);
+  } catch (e) {
+    if (e && e.message === "gas_timeout") {
+      return fail(res, "gas_timeout", { publish_error: "Server Google (GAS) lambat merespons saat memeriksa sesi. Coba lagi sebentar lagi, biasanya berhasil setelah GAS hangat." });
+    }
+    return res.status(401).json({ success: false, error: "sesi_tidak_valid" });
+  }
+  if (!sessionOk) {
     return res.status(401).json({ success: false, error: "sesi_tidak_valid" });
   }
 
