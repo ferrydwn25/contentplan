@@ -82,7 +82,11 @@ export default async function handler(req, res) {
     if (platform === "Threads") {
       const clientId = process.env.THREADS_APP_ID || process.env.META_APP_ID;
       if (!clientId) return redirectError(res, "THREADS_APP_ID_belum_diset");
-      const scope = "threads_basic,threads_content_publish,threads_manage_replies";
+      /* 8 Des 2026: +threads_manage_insights — pemeriksaan live Analitik
+       * memanggil /me/threads_insights, yang ditolak API ("Application does
+       * not have permission for this action") bila scope ini tidak diminta
+       * saat OAuth. Tanpa ini, reconnect berkali-kali pun tetap kuning. */
+      const scope = "threads_basic,threads_content_publish,threads_manage_replies,threads_manage_insights";
       return res.redirect(`https://threads.net/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(DEFAULT_REDIRECT_URI)}&scope=${scope}&response_type=code&state=${state}`);
     }
 
