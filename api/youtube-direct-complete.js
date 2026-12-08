@@ -9,7 +9,7 @@
  * menandai postingan sebagai Published di Sheet lewat aksi
  * mark_publish_result yang sudah ada — payload penanda SAMA PERSIS
  * dengan yang dipakai publishYouTubeNow() di
- * api/lib/youtubePublish.js untuk hasil sukses (content_id +
+ * lib/youtubePublish.js untuk hasil sukses (content_id +
  * status "Published" + platform_post_id = id video), supaya Sheet
  * konsisten dengan jalur /api/publish.
  *

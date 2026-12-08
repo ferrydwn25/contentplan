@@ -23,7 +23,7 @@
  *   publishYouTube(); platform lain masih mengembalikan
  *   "publish_belum_diimplementasikan" seperti sebelumnya.
  * - Alur YouTube: cek idempotensi + batas attempt -> parse id file Drive
- *   dari video_url -> refresh token via api/lib/refreshToken.js ->
+ *   dari video_url -> refresh token via lib/refreshToken.js ->
  *   minta sumber video ke GAS (action get_youtube_source, server-ke-server;
  *   token OAuth Apps Script hanya transit GAS -> Vercel, tidak pernah ke
  *   browser) -> buka sesi resumable upload ke YouTube -> streaming byte
@@ -67,7 +67,7 @@ import {
   publishPost,
   markPublishResult,
   isRetryable
-} from "./lib/youtubePublish.js";
+} from "../lib/youtubePublish.js";
 
 function checkCronSecret(req) {
   const expected = process.env.CRON_SECRET;

@@ -9,7 +9,7 @@
  *      YouTube (multi-channel, sama seperti pre-check /api/publish),
  *      menyegarkan access token bila perlu, lalu membuka sesi resumable
  *      upload YouTube via initiateYouTubeUpload() dari
- *      api/lib/youtubePublish.js.
+ *      lib/youtubePublish.js.
  *   2. Browser menerima HANYA session URL, lalu PUT chunk 8 MB
  *      langsung ke googleapis.com (tanpa header Authorization —
  *      session URI sendiri yang mengotorisasi, pola yang sama dengan
@@ -30,11 +30,11 @@
  *   - tanpa conn_id: koneksi pertama brand|youtube (jalur lama).
  */
 
-import { ensureFreshToken } from "./lib/refreshToken.js";
+import { ensureFreshToken } from "../lib/refreshToken.js";
 import {
   fetchYouTubeTokens,
   initiateYouTubeUpload
-} from "./lib/youtubePublish.js";
+} from "../lib/youtubePublish.js";
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
   const controller = new AbortController();
@@ -125,7 +125,7 @@ export default async function handler(req, res) {
   }
 
   /* 2. Ambil koneksi OAuth (2 percobaan, jeda 2 detik — cerminan
-   * publishYouTubeNow di api/lib/youtubePublish.js). */
+   * publishYouTubeNow di lib/youtubePublish.js). */
   let tokens = null;
   for (let attempt = 0; attempt < 2 && !tokens; attempt++) {
     try {
@@ -167,7 +167,7 @@ export default async function handler(req, res) {
   }
 
   /* 4. Access token segar — jalur yang SAMA dengan publishYouTubeNow
-   * (api/lib/refreshToken.js: refresh bila kedaluwarsa < 5 menit). */
+   * (lib/refreshToken.js: refresh bila kedaluwarsa < 5 menit). */
   let accessToken;
   try {
     accessToken = await ensureFreshToken(conn, GAS_URL, API_SECRET);

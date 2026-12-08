@@ -8,7 +8,7 @@
  * Prinsip:
  * - Endpoint ini TIDAK menggantikan cron-publish.js (dispatcher YouTube)
  *   - untuk YouTube ia memakai ulang publishYouTubeNow() dari
- *     api/lib/youtubePublish.js yang sama persis dengan yang dipakai cron.
+ *     lib/youtubePublish.js yang sama persis dengan yang dipakai cron.
  * - TIDAK ADA perubahan GAS di v1: postingan dikirim frontend sebagai
  *   payload lengkap (inline), token diambil server-ke-server dari GAS
  *   (oauth_tokens), dan hasil ditandai lewat mark_publish_result yang
@@ -21,15 +21,15 @@
  *   TikTok yang masih diproses -> "Processing" + publishId, bukan Published.
  */
 
-import { publishThreadsPost } from "./lib/threadsPublish.js";
-import { publishTikTokVideo } from "./lib/tiktokPublish.js";
-import { publishInstagramPost } from "./lib/instagramPublish.js";
+import { publishThreadsPost } from "../lib/threadsPublish.js";
+import { publishTikTokVideo } from "../lib/tiktokPublish.js";
+import { publishInstagramPost } from "../lib/instagramPublish.js";
 import {
   publishYouTubeNow,
   parseDriveFileId,
   markPublishResult,
   resolveYouTubeSource
-} from "./lib/youtubePublish.js";
+} from "../lib/youtubePublish.js";
 
 const ALLOWED_PLATFORMS = ["YouTube", "TikTok", "Instagram", "Threads"];
 
