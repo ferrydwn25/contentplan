@@ -117,8 +117,8 @@ export default async function handler(req, res) {
       // platform di bawah. Bila pengambilannya gagal, connect harus gagal.
       let username = "";
       // Batas kedaluwarsa token yang disimpan. Default 60 hari (dipakai
-      // YouTube/TikTok/Instagram seperti sebelumnya); cabang Threads
-      // menimpanya dengan expires_in ASLI dari th_exchange_token.
+      // Instagram); cabang YouTube/TikTok/Threads menimpanya dengan
+      // expires_in ASLI dari token response masing-masing.
       let expiresAtMs = Date.now() + 60 * 24 * 3600 * 1000;
 
       // A. YOUTUBE TOKEN EXCHANGE
@@ -141,6 +141,13 @@ export default async function handler(req, res) {
         if (tokenData.error) throw new Error(tokenData.error_description || tokenData.error);
         accessToken = tokenData.access_token;
         refreshToken = tokenData.refresh_token || "";
+
+        // Google mengembalikan expires_in 3600 (1 jam). WAJIB dipakai —
+        // default 60 hari membuat IsTokenExpiring mengira token segar dan
+        // tidak pernah me-refresh, padahal access token mati ~1 jam
+        // setelah connect (bug token Cuan 8 Des 2026: worker 401 padahal
+        // expires_at mengklaim Feb 2027).
+        if (tokenData.expires_in) expiresAtMs = Date.now() + Number(tokenData.expires_in) * 1000;
 
         const ytRes = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
           headers: { Authorization: `Bearer ${accessToken}` }
@@ -251,6 +258,12 @@ export default async function handler(req, res) {
         if (tokenData.error) throw new Error(tokenData.error_description || tokenData.error);
         accessToken = tokenData.access_token;
         refreshToken = tokenData.refresh_token || "";
+
+        // TikTok mengembalikan expires_in ~86400 (24 jam). WAJIB dipakai —
+        // default 60 hari membuat IsTokenExpiring mengira token segar dan
+        // tidak pernah me-refresh, padahal access token mati ~1 hari
+        // setelah connect (bug yang sama dengan YouTube, 8 Des 2026).
+        if (tokenData.expires_in) expiresAtMs = Date.now() + Number(tokenData.expires_in) * 1000;
         platformUserId = tokenData.open_id || "";
 
         // Ambil nama/username asli akun TikTok — wajib berhasil. Sebelumnya
