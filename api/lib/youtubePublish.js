@@ -33,6 +33,13 @@
  *   membuat video: YouTube baru membuat video saat chunk TERAKHIR
  *   diterima, jadi percobaan berikutnya mengulang upload dari nol
  *   dengan aman.
+ * - Multi-channel YouTube (8 Des 2026): satu brand boleh punya >1
+ *   koneksi YouTube (mis. Babol Global + Babol Indo). Postingan yang
+ *   menyimpan youtube_conn_id diterbitkan ke channel itu persis;
+ *   postingan tanpa field itu memakai koneksi pertama brand|youtube;
+ *   conn_id yang tidak dikenal gagal permanen, bukan fallback ke
+ *   channel lain. Kolom youtube_conn_id di CONTENTS + patch GAS
+ *   (GAS-MULTICHANNEL-PATCH.md) yang membuatnya persisten untuk cron.
  */
 
 import { ensureFreshToken } from "./refreshToken.js";
@@ -70,6 +77,7 @@ const PERMANENT_REASONS = new Set([
   "kuota_youtube_habis",
   "youtube_menolak_metadata",
   "youtube_menolak_upload",
+  "youtube_conn_id_tidak_dikenal",
   "publish_belum_diimplementasikan"
 ]);
 
@@ -142,21 +150,30 @@ async function fetchJsonWithTimeout(url, options, timeoutMs) {
 }
 
 /* Ambil SEMUA koneksi OAuth sekali per cron run; yang dipakai dispatcher
- * hanya YouTube, diindeks "brand_name|youtube" (brand dinormalisasi
- * trim + lowercase supaya cocok dengan post.brand_name apa pun kapitalnya). */
+ * hanya YouTube, diindeks dua arah (8 Des 2026, multi-channel):
+ * - byKey: "brand_name|youtube" (brand dinormalisasi trim + lowercase)
+ *   -> koneksi PERTAMA brand itu (jalur lama, postingan tanpa pilihan
+ *   channel).
+ * - byConnId: conn_id -> koneksi (jalur multi-channel; postingan yang
+ *   menyimpan youtube_conn_id memakai ini).
+ * Dua koneksi YouTube untuk brand yang sama TIDAK PERNAH saling menimpa
+ * di indeks ini — masing-masing punya entri byConnId sendiri, dan byKey
+ * hanya dipakai sebagai fallback. */
 async function fetchYouTubeTokens(gasUrl, apiSecret) {
   const url = `${gasUrl}?api=oauth_tokens&secret=${encodeURIComponent(apiSecret)}`;
   const { res, data } = await fetchJsonWithTimeout(url, { redirect: "follow" }, GAS_TIMEOUT_MS);
   if (!res.ok || !data || data.success === false || !Array.isArray(data.connections)) {
     throw new Error("oauth_tokens gagal: HTTP " + res.status);
   }
-  const map = new Map();
+  const byKey = new Map();
+  const byConnId = new Map();
   for (const conn of data.connections) {
     if (String(conn.platform || "").toLowerCase() !== "youtube") continue;
     const key = String(conn.brand_name || "").trim().toLowerCase() + "|youtube";
-    if (!map.has(key)) map.set(key, conn);
+    if (!byKey.has(key)) byKey.set(key, conn);
+    if (conn.conn_id && !byConnId.has(String(conn.conn_id))) byConnId.set(String(conn.conn_id), conn);
   }
-  return map;
+  return { byKey, byConnId };
 }
 
 /* Tandai hasil SATU posting ke GAS. Gagal menandai TIDAK menggagalkan
@@ -492,11 +509,26 @@ async function publishYouTube(post, ctx) {
   if (ctx.tokensFailed || !ctx.tokensByKey) {
     return { ok: false, reason: "token_fetch_failed", detail: "Daftar koneksi OAuth tidak bisa diambil dari GAS.", retryable: true };
   }
-  /* 5. Koneksi YouTube untuk brand ini + refresh token bila perlu. */
-  const key = String(post.brand_name || "").trim().toLowerCase() + "|youtube";
-  const conn = ctx.tokensByKey.get(key);
-  if (!conn) {
-    return { ok: false, reason: "koneksi_youtube_tidak_ditemukan", detail: "Tidak ada koneksi YouTube untuk brand " + String(post.brand_name || "") + ".", retryable: true };
+  /* 5. Koneksi YouTube untuk posting ini (8 Des 2026, multi-channel).
+   * - Bila postingan menyimpan youtube_conn_id, pakai koneksi itu PERSIS.
+   *   Conn_id yang tidak ditemukan di daftar koneksi GAGAL PERMANEN
+   *   (bukan fallback diam-diam ke channel lain) — pengguna harus
+   *   memilih ulang channel di composer.
+   * - Bila tidak ada youtube_conn_id (postingan lama / brand 1 channel),
+   *   fallback ke kunci brand|youtube seperti sebelumnya. */
+  const requestedConnId = String(post.youtube_conn_id || "").trim();
+  let conn = null;
+  if (requestedConnId) {
+    conn = (ctx.tokensByConnId && ctx.tokensByConnId.get(requestedConnId)) || null;
+    if (!conn) {
+      return { ok: false, reason: "youtube_conn_id_tidak_dikenal", detail: "Koneksi YouTube yang dipilih untuk postingan ini (conn_id " + requestedConnId + ") tidak ditemukan. Pilih ulang channel di composer lalu simpan lagi.", retryable: false };
+    }
+  } else {
+    const key = String(post.brand_name || "").trim().toLowerCase() + "|youtube";
+    conn = ctx.tokensByKey.get(key);
+    if (!conn) {
+      return { ok: false, reason: "koneksi_youtube_tidak_ditemukan", detail: "Tidak ada koneksi YouTube untuk brand " + String(post.brand_name || "") + ".", retryable: true };
+    }
   }
   let accessToken;
   try {
@@ -568,6 +600,11 @@ async function publishPost(post, ctx) {
  * @param {object} post - baris CONTENTS lengkap: content_id, brand_name,
  *   platform ("youtube"), caption, content_title, video_url,
  *   youtube_privacy, made_for_kids, platform_post_id, publish_attempts.
+ *   youtube_conn_id (opsional, 8 Des 2026, multi-channel): conn_id
+ *   channel YouTube tujuan — bila diisi, dispatcher memakai koneksi itu
+ *   persis; bila kosong, fallback ke koneksi pertama brand|youtube;
+ *   bila conn_id tidak dikenal, gagal permanen (tidak fallback ke
+ *   channel lain).
  * @param {object} context - { gasUrl, gasSecret, refreshTokenFn? }.
  *   gasUrl = process.env.GAS_WEB_APP_URL, gasSecret =
  *   process.env.GAS_API_SECRET. refreshTokenFn opsional: pengganti
@@ -584,18 +621,18 @@ export async function publishYouTubeNow(post, context) {
   }
   /* 1b (cerminan handler cron): ambil koneksi OAuth SEKALI untuk run ini.
    * Bila gagal, posting YouTube gagal retryable "token_fetch_failed". */
-  let tokensByKey = null;
+  let tokens = null;
   let tokensFailed = false;
-  for (let attempt = 0; attempt < 2 && !tokensByKey; attempt++) {
+  for (let attempt = 0; attempt < 2 && !tokens; attempt++) {
     try {
-      tokensByKey = await fetchYouTubeTokens(gasUrl, apiSecret);
+      tokens = await fetchYouTubeTokens(gasUrl, apiSecret);
     } catch (e) {
       console.error(`publishYouTubeNow token fetch gagal (percobaan ${attempt + 1}/2):`, e.message);
       if (attempt === 0) await new Promise((r) => setTimeout(r, 2000));
     }
   }
-  if (!tokensByKey) tokensFailed = true;
-  const ctx = { gasUrl, apiSecret, tokensByKey, tokensFailed, refreshTokenFn: context.refreshTokenFn };
+  if (!tokens) tokensFailed = true;
+  const ctx = { gasUrl, apiSecret, tokensByKey: tokens ? tokens.byKey : null, tokensByConnId: tokens ? tokens.byConnId : null, tokensFailed, refreshTokenFn: context.refreshTokenFn };
 
   const result = await publishPost(post, ctx);
   const isSkip = !result.ok && (result.reason === "already_published" || result.reason === "publish_belum_diimplementasikan" || result.reason === "large_video_queued");

@@ -156,18 +156,23 @@ export default async function handler(req, res) {
     //     (GAS_TIMEOUT_MS) dan GAS cold start sering melebihinya — percobaan
     //     pertama menghangatkan instance GAS, jadi coba sekali lagi dengan
     //     jeda 2 detik sebelum menyatakan gagal.
-    let tokensByKey = null;
+    //     MULTI-CHANNEL (8 Des 2026): fetchYouTubeTokens mengembalikan
+    //     { byKey, byConnId }; dispatcher memakai post.youtube_conn_id
+    //     (kolom CONTENTS baru, lihat GAS-MULTICHANNEL-PATCH.md) bila ada,
+    //     fallback ke brand|youtube bila tidak ada. Tanpa kolom itu di
+    //     Sheet, cron tetap jalan dengan perilaku lama.
+    let tokens = null;
     let tokensFailed = false;
-    for (let attempt = 0; attempt < 2 && !tokensByKey; attempt++) {
+    for (let attempt = 0; attempt < 2 && !tokens; attempt++) {
       try {
-        tokensByKey = await fetchYouTubeTokens(GAS_URL, API_SECRET);
+        tokens = await fetchYouTubeTokens(GAS_URL, API_SECRET);
       } catch (e) {
         console.error(`cron-publish token fetch gagal (percobaan ${attempt + 1}/2):`, e.message);
         if (attempt === 0) await new Promise(r => setTimeout(r, 2000));
       }
     }
-    if (!tokensByKey) tokensFailed = true;
-    const ctx = { gasUrl: GAS_URL, apiSecret: API_SECRET, tokensByKey, tokensFailed };
+    if (!tokens) tokensFailed = true;
+    const ctx = { gasUrl: GAS_URL, apiSecret: API_SECRET, tokensByKey: tokens ? tokens.byKey : null, tokensByConnId: tokens ? tokens.byConnId : null, tokensFailed };
 
     // 2. Coba publikasikan tiap konten. HANYA yang benar-benar berhasil
     //    yang ditandai Published — dan penandaannya terjadi langsung

@@ -224,9 +224,21 @@ export default async function handler(req, res) {
   } catch (e) {
     return fail(res, e.message || "gagal_membaca_koneksi_oauth", { retryable: true });
   }
+  /* Multi-channel YouTube (8 Des 2026): bila frontend mengirim
+   * youtube_conn_id, koneksi yang dicari adalah channel itu persis.
+   * Conn_id yang tidak ditemukan gagal dengan pesan jelas (bukan
+   * diam-diam memakai channel lain). Tanpa conn_id: koneksi pertama
+   * brand+platform seperti sebelumnya. */
+  const requestedConnId = platform === "YouTube" ? String(body.youtube_conn_id || "").trim() : "";
   const conn = conns.find(
     (c) => String(c.platform || "").toLowerCase() === platform.toLowerCase() && String(c.brand_name || "").trim() === brandName
+      && (!requestedConnId || String(c.conn_id || "") === requestedConnId)
   );
+  if (requestedConnId && !conn) {
+    return fail(res, "youtube_conn_id_tidak_dikenal", {
+      publish_error: `Channel YouTube yang dipilih (conn_id ${requestedConnId}) tidak ditemukan untuk brand ${brandName}. Pilih ulang channel di composer lalu simpan lagi.`
+    });
+  }
   if (!conn || !conn.access_token) {
     return fail(res, "akun_belum_terhubung", {
       publish_error: `Akun ${platform} untuk brand ${brandName} belum terhubung di ContentPlanz. Hubungkan dulu di Pengaturan.`
@@ -266,7 +278,10 @@ export default async function handler(req, res) {
           youtube_privacy: body.youtube_privacy || "private",
           made_for_kids: !!body.made_for_kids,
           platform_post_id: body.platform_post_id || "",
-          publish_attempts: Number(body.publish_attempts || 0)
+          publish_attempts: Number(body.publish_attempts || 0),
+          /* Multi-channel (8 Des 2026): channel tujuan yang dipilih
+           * di composer; kosong = fallback brand|youtube. */
+          youtube_conn_id: requestedConnId
         },
         { gasUrl: GAS_URL, gasSecret: API_SECRET }
       );
