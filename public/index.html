@@ -418,6 +418,12 @@
                                 <span class="text-[10px] font-bold text-red-600">Untuk auto-publish YouTube</span>
                             </div>
                             <select id="comp-video-select" onchange="selectVideoForComposer()" class="apple-input text-xs mb-2"><option value="">-- Tanpa video --</option><option value="__upload__">+ Unggah video baru...</option></select>
+                            <!-- Pemilih file video composer (9 Des 2026, upload langsung
+                                 YouTube): file video lokal >100MB + platform YouTube ->
+                                 direct-path tanpa upload Drive; selain itu jalur Drive
+                                 yang sudah ada. Input Aset (#drive-file-input) tetap
+                                 dipakai halaman Aset. -->
+                            <input type="file" id="comp-direct-video-input" accept="video/*" onchange="handleComposerVideoPick(event)" class="hidden">
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
                                     <label class="apple-label">Visibilitas YouTube</label>
@@ -431,7 +437,7 @@
                                     <label class="flex items-center gap-2 text-xs font-bold text-gray-700 cursor-pointer"><input type="checkbox" id="comp-made-for-kids" class="accent-red-600"> Video ini dibuat untuk anak-anak</label>
                                 </div>
                             </div>
-                            <p class="text-[10px] text-gray-400 mt-1">Video diambil dari Perpustakaan Aset (file video di Google Drive). Visibilitas default Private supaya aman untuk uji pertama.</p>
+                            <p class="text-[10px] text-gray-400 mt-1">Video diambil dari Perpustakaan Aset (file video di Google Drive). Visibilitas default Private supaya aman untuk uji pertama. Video lokal di atas 100 MB diunggah langsung dari browser ke YouTube saat Terbitkan Sekarang (tidak lewat Drive, tidak lewat worker) — pilih videonya di sini, simpan, lalu tekan Terbitkan Sekarang.</p>
                         </div>
 
                         <div class="grid grid-cols-2 gap-3">
@@ -443,6 +449,14 @@
                             <button type="button" onclick="submitComposerPost(false)" id="btn-save-manual" class="apple-btn-secondary flex-1 py-2.5">Simpan Jadwal Ini</button>
                             <button type="button" onclick="publishNowFromComposer()" id="btn-publish-now" class="bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex-1 py-2.5 text-xs font-bold cursor-pointer">Terbitkan Sekarang</button>
                             <button type="button" onclick="submitComposerPost(true)" id="btn-save-queue" class="bg-gray-900 hover:bg-black text-white rounded-xl flex-1 py-2.5 text-xs font-bold cursor-pointer"><i class="ph ph-calendar-plus"></i> Jadwalkan ke Slot Berikutnya</button>
+                        </div>
+                        <!-- Progress upload langsung YouTube (9 Des 2026): hanya
+                             tampil saat video lokal >100MB diterbitkan
+                             langsung dari browser ke YouTube. -->
+                        <div id="comp-direct-progress" class="hidden mt-2">
+                            <div class="flex justify-between text-[11px] font-bold text-gray-600"><span id="comp-direct-progress-text">Mengunggah...</span><span id="comp-direct-progress-pct">0%</span></div>
+                            <div class="w-full bg-gray-200 rounded-full h-2 mt-1"><div id="comp-direct-progress-bar" class="bg-blue-600 h-2 rounded-full" style="width:0%"></div></div>
+                            <p id="comp-direct-progress-detail" class="text-[10px] text-gray-400 mt-1">0 MB / 0 MB</p>
                         </div>
                     </div>
 

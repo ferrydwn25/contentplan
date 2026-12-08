@@ -426,10 +426,22 @@
             const ytConnId = selectedComposerYouTubeConnId() || String(savedPost.youtube_conn_id || "");
             if (ytConnId) payload.youtube_conn_id = ytConnId;
             if (!payload.brand_name) return showToast("Pilih atau buat brand dulu!", true);
-            if (platform === "YouTube" && !payload.video_url) return showToast("Pilih video dulu untuk YouTube!", true);
+            /* Upload langsung YouTube (9 Des 2026): postingan direct-path
+             * (file lokal >100MB) tidak punya video_url — tolak hanya
+             * bila TIDAK ADA video_url DAN TIDAK ADA direct file. */
+            if (platform === "YouTube" && !payload.video_url && !composerHasDirectVideo()) return showToast("Pilih video dulu untuk YouTube!", true);
             if (platform === "Threads" && !payload.caption.trim()) return showToast("Caption tidak boleh kosong untuk Threads!", true);
             if (platform === "TikTok" && !payload.video_url) return showToast("Pilih video dulu untuk TikTok!", true);
             if (platform === "Instagram" && !payload.thumbnail_url && !payload.video_url) return showToast("Pilih gambar atau video dulu untuk Instagram!", true);
+
+            /* Upload langsung YouTube (9 Des 2026): file lokal >100MB
+             * diterbitkan lewat sesi resumable langsung ke YouTube
+             * (bukan /api/publish — file tidak boleh lewat Vercel).
+             * Perilaku lama (video Drive / <=100MB) tidak berubah. */
+            if (platform === "YouTube" && composerHasDirectVideo()) {
+                await publishDirectYouTubeFromComposer(payload);
+                return;
+            }
 
             const btn = document.getElementById('btn-publish-now');
             const origText = btn.innerHTML;
@@ -511,7 +523,15 @@
                     sel.innerHTML += `<option value="${esc(a.file_url)}">${esc(a.file_name)}</option>`;
                 }
             });
-            if (current && current !== '__upload__' && !Array.from(sel.options).some(o => o.value === current)) {
+            /* Upload langsung YouTube (9 Des 2026): file lokal >100MB
+             * yang dipilih untuk direct-path bukan aset Drive — tampilkan
+             * sebagai opsi "__direct__" dengan nama + ukuran aslinya,
+             * supaya pilihan tidak hilang saat dropdown dibangun ulang
+             * (mis. setelah bootstrapApp pasca-simpan). */
+            if (current === '__direct__' && composerDirectVideoFile) {
+                sel.innerHTML += `<option value="__direct__">Video lokal (langsung ke YouTube) — ${esc(composerDirectVideoFile.name)} (${(composerDirectVideoFile.size / (1024 * 1024)).toFixed(1)} MB)</option>`;
+            }
+            if (current && current !== '__upload__' && current !== '__direct__' && !Array.from(sel.options).some(o => o.value === current)) {
                 sel.innerHTML += `<option value="${esc(current)}">Video terpilih (di luar Perpustakaan Aset)</option>`;
             }
             sel.innerHTML += '<option value="__upload__">+ Unggah video baru...</option>';
@@ -526,7 +546,9 @@
             const sel = document.getElementById('comp-video-select');
             if (!sel) return "";
             const v = sel.value || "";
-            return v === '__upload__' ? "" : v;
+            /* "__direct__" bukan URL Drive — kembalikan "" supaya payload
+             * simpan/publish tidak membawa video_url palsu (9 Des 2026). */
+            return (v === '__upload__' || v === '__direct__') ? "" : v;
         }
 
         /* Pemilih channel YouTube (8 Des 2026, multi-channel): brand
@@ -587,6 +609,10 @@
         function setComposerVideo(url) {
             const sel = document.getElementById('comp-video-select');
             if (!sel) return;
+            /* Upload langsung YouTube (9 Des 2026): ganti ke video lain
+             * (atau kosong) berarti file direct tidak lagi dipilih —
+             * buang File object-nya supaya tidak ikut terbit. */
+            if (url !== '__direct__') composerDirectVideoFile = null;
             if (url && !Array.from(sel.options).some(o => o.value === url)) {
                 const opt = document.createElement('option');
                 opt.value = url;
@@ -601,11 +627,15 @@
             if (!sel) return;
             if (sel.value === '__upload__') {
                 /* Kembalikan ke pilihan video sebelumnya, lalu buka pemilih
-                 * file Drive yang sudah ada (accept image/*,video/*) —
-                 * unggahan ditangani handleDriveFileUpload seperti dari
-                 * halaman Aset. */
+                 * file composer sendiri (#comp-direct-video-input) —
+                 * handler-nya (handleComposerVideoPick) yang memutuskan:
+                 * video lokal >100MB + platform YouTube -> direct-path
+                 * (TANPA upload Drive); selain itu -> jalur Drive yang
+                 * sudah ada (handleDriveFileUpload). Input Aset
+                 * (#drive-file-input) tidak lagi dipakai dari composer,
+                 * supaya tidak ada state yang tertukar antar halaman. */
                 sel.value = sel.dataset.prevVideo || "";
-                const input = document.getElementById('drive-file-input');
+                const input = document.getElementById('comp-direct-video-input');
                 if (input) input.click();
                 else showToast("Buka halaman Aset untuk mengunggah video dulu.", true);
             }
@@ -614,6 +644,247 @@
         function selectAssetForComposer() {
             document.getElementById('comp-thumb-url').value = document.getElementById('comp-asset-select').value;
             updateLivePreview();
+        }
+
+        /* ============================================================
+         * UPLOAD LANGSUNG YOUTUBE — video lokal >100MB (9 Des 2026).
+         * Masalah: video >100MB tidak bisa lewat /api/publish (file
+         * tidak boleh lewat Vercel, maks 4,5 MB) dan selama ini hanya
+         * bisa lewat worker GitHub Actions. Jalur baru, meniru "Opsi C"
+         * upload Drive di bawah:
+         *   (a) pemilih file composer (#comp-direct-video-input) ->
+         *       handleComposerVideoPick: file video lokal >100MB +
+         *       platform YouTube -> simpan File di
+         *       composerDirectVideoFile (TANPA upload ke Drive);
+         *       selain itu -> handleDriveFileUpload seperti biasa.
+         *   (b) "Terbitkan Sekarang" dengan direct file ->
+         *       publishDirectYouTubeFromComposer: minta session URL ke
+         *       /api/youtube-direct-session, PUT chunk 8 MB langsung
+         *       ke googleapis.com (tanpa Authorization — session URI
+         *       sendiri yang mengotorisasi; token TIDAK PERNAH ke
+         *       browser), 308 lanjut dari header Range, chunk terakhir
+         *       -> id video -> /api/youtube-direct-complete menandai
+         *       Published di Sheet.
+         *   (c) TIDAK ADA kegagalan diam-diam (pelajaran Glimme TikTok
+         *       9 Des 00:08 WIB): setiap jalur gagal menampilkan toast
+         *       berisi pesan error sebenarnya + tombol di-enable lagi.
+         *   (d) Progress terlihat di #comp-direct-progress (index.html).
+         * ============================================================ */
+        const DIRECT_YT_LARGE_BYTES = 100 * 1024 * 1024; /* 100 MB — ambang yang sama dengan LARGE_VIDEO_BYTES server */
+        const DIRECT_YT_CHUNK_BYTES = 8 * 1024 * 1024; /* 8 MB per PUT */
+        let composerDirectVideoFile = null;
+
+        function composerHasDirectVideo() {
+            if (!composerDirectVideoFile) return false;
+            const sel = document.getElementById('comp-video-select');
+            return !!sel && sel.value === '__direct__';
+        }
+
+        function fmtDirectMB_(bytes) {
+            return (Number(bytes || 0) / (1024 * 1024)).toFixed(1) + " MB";
+        }
+
+        /* Tampilkan/sembunyikan progress upload langsung. state null =
+         * sembunyikan. state = { text, pct, uploaded, total }. */
+        function setDirectUploadProgress(state) {
+            const box = document.getElementById('comp-direct-progress');
+            if (!box) return;
+            if (!state) { box.classList.add('hidden'); return; }
+            box.classList.remove('hidden');
+            const txt = document.getElementById('comp-direct-progress-text');
+            const pctEl = document.getElementById('comp-direct-progress-pct');
+            const bar = document.getElementById('comp-direct-progress-bar');
+            const det = document.getElementById('comp-direct-progress-detail');
+            if (txt) txt.innerText = state.text || "Mengunggah ke YouTube...";
+            if (pctEl) pctEl.innerText = (state.pct || 0) + "%";
+            if (bar) bar.style.width = (state.pct || 0) + "%";
+            if (det) det.innerText = fmtDirectMB_(state.uploaded || 0) + " / " + fmtDirectMB_(state.total || 0);
+        }
+
+        /* Tandai File lokal sebagai video direct-path dan tampilkan di
+         * dropdown video sebagai opsi "__direct__" (nama + ukuran). */
+        function setComposerDirectVideo(file) {
+            composerDirectVideoFile = file;
+            const sel = document.getElementById('comp-video-select');
+            if (!sel) return;
+            let opt = Array.from(sel.options).find(o => o.value === '__direct__');
+            if (!opt) {
+                opt = document.createElement('option');
+                opt.value = '__direct__';
+                sel.insertBefore(opt, sel.lastChild);
+            }
+            opt.textContent = "Video lokal (langsung ke YouTube) — " + file.name + " (" + fmtDirectMB_(file.size) + ")";
+            sel.value = '__direct__';
+            sel.dataset.prevVideo = '__direct__';
+        }
+
+        function isDirectVideoFile_(file) {
+            if (!file) return false;
+            const t = String(file.type || "");
+            if (t.indexOf('video/') === 0) return true;
+            return /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(String(file.name || ""));
+        }
+
+        /* Pemilih file video composer: putuskan direct-path vs Drive.
+         * Direct-path HANYA bila ketiganya benar: platform YouTube,
+         * file video, ukuran >100MB. Selain itu (file kecil, gambar,
+         * platform lain) -> jalur Drive yang sudah ada, perilaku lama. */
+        async function handleComposerVideoPick(event) {
+            const input = event.target;
+            const file = input.files && input.files[0];
+            if (!file) return;
+            const platformNow = (document.getElementById('comp-platform') || {}).value || "";
+            if (platformNow === "YouTube" && isDirectVideoFile_(file) && file.size > DIRECT_YT_LARGE_BYTES) {
+                setComposerDirectVideo(file);
+                showToast("Video " + fmtDirectMB_(file.size) + " dipilih — akan diunggah langsung ke YouTube saat Terbitkan Sekarang (tidak lewat Drive, tidak lewat worker).");
+                if (input) input.value = '';
+                return;
+            }
+            await handleDriveFileUpload(event);
+        }
+
+        /* Satu chunk PUT ke session URI YouTube. Mengembalikan
+         * { done, videoId, nextOffset }. 200/201 = chunk terakhir,
+         * body JSON berisi id video. 308 = lanjut dari header Range.
+         * Retry terbatas (maks 3x per chunk) HANYA untuk gagal
+         * jaringan / 5xx / 429 / 408 — error aplikasi (4xx lain)
+         * langsung dilempar dengan status + badan respons persis. */
+        async function putDirectYouTubeChunk(sessionUrl, file, start, end) {
+            let lastErr = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+                let res;
+                try {
+                    res = await fetch(sessionUrl, {
+                        method: 'PUT',
+                        headers: { 'Content-Range': 'bytes ' + start + '-' + (end - 1) + '/' + file.size },
+                        body: file.slice(start, end)
+                    });
+                } catch (e) {
+                    lastErr = new Error('Gagal menghubungi YouTube saat mengunggah chunk (' + (e && e.message ? e.message : String(e)) + ').');
+                    if (attempt < 2) await new Promise(r => setTimeout(r, 2000));
+                    continue;
+                }
+                if (res.status === 200 || res.status === 201) {
+                    let data = {};
+                    try { data = await res.json(); } catch (e) { data = {}; }
+                    if (!data.id) throw new Error('YouTube tidak mengembalikan id video setelah chunk terakhir.');
+                    return { done: true, videoId: data.id, nextOffset: file.size };
+                }
+                if (res.status === 308) {
+                    const range = res.headers.get('Range') || res.headers.get('range') || '';
+                    const m = range.match(/bytes=0-(\d+)/);
+                    const nextOffset = m ? (parseInt(m[1], 10) + 1) : end;
+                    return { done: false, videoId: '', nextOffset: nextOffset };
+                }
+                let bodyText = '';
+                try { bodyText = await res.text(); } catch (e) { /* abaikan */ }
+                const retryable = res.status >= 500 || res.status === 429 || res.status === 408;
+                lastErr = new Error('HTTP ' + res.status + (bodyText ? ': ' + bodyText.slice(0, 200) : ''));
+                if (!retryable || attempt === 2) throw lastErr;
+                await new Promise(r => setTimeout(r, 2000));
+            }
+            throw lastErr || new Error('Gagal mengunggah chunk ke YouTube.');
+        }
+
+        /* Terbitkan video direct-path dari composer. payload = payload
+         * yang sama seperti publishNowFromComposer (content_id,
+         * brand_name, platform, content_title, caption, thumbnail_url,
+         * video_url "", youtube_privacy, made_for_kids, youtube_conn_id,
+         * platform_post_id, publish_attempts). */
+        async function publishDirectYouTubeFromComposer(payload) {
+            const btn = document.getElementById('btn-publish-now');
+            const origText = btn ? btn.innerHTML : "";
+            const file = composerDirectVideoFile;
+            const restoreBtn = () => { if (btn) { btn.innerHTML = origText; btn.disabled = false; } };
+            const failDirect = (msg) => {
+                showToast("Gagal menerbitkan: " + msg, true);
+                setDirectUploadProgress(null);
+                restoreBtn();
+            };
+            if (!file) { failDirect("File video langsung tidak ditemukan. Pilih lagi videonya di composer."); return; }
+            if (payload.platform_post_id) { failDirect("Konten ini sudah terbit (sudah punya platform_post_id)."); return; }
+            if (btn) { btn.innerText = "Menerbitkan..."; btn.disabled = true; }
+            try {
+                /* 1. Minta session URL ke server (token tetap di server). */
+                setDirectUploadProgress({ text: "Meminta sesi upload YouTube...", pct: 0, uploaded: 0, total: file.size });
+                let sessionRes;
+                try {
+                    const r = await fetch('/api/youtube-direct-session', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            session_token: getSessionToken(),
+                            brand_name: payload.brand_name,
+                            youtube_conn_id: payload.youtube_conn_id || "",
+                            content_id: payload.content_id,
+                            platform_post_id: payload.platform_post_id || "",
+                            title: (payload.content_title || "").trim(),
+                            description: payload.caption || "",
+                            privacyStatus: payload.youtube_privacy || "private",
+                            made_for_kids: !!payload.made_for_kids,
+                            file_name: file.name,
+                            file_size: file.size,
+                            mime_type: file.type || "video/mp4"
+                        })
+                    });
+                    sessionRes = await r.json();
+                } catch (e) {
+                    sessionRes = { success: false, error: "gagal_menghubungi_server" };
+                }
+                if (!sessionRes.success || !sessionRes.session_url) {
+                    failDirect(sessionRes.publish_error || sessionRes.error || "gagal_meminta_sesi_upload");
+                    return;
+                }
+                /* 2. PUT chunk 8 MB langsung ke session URL. */
+                const sessionUrl = sessionRes.session_url;
+                let offset = 0;
+                let videoId = "";
+                while (offset < file.size) {
+                    const end = Math.min(offset + DIRECT_YT_CHUNK_BYTES, file.size);
+                    const step = await putDirectYouTubeChunk(sessionUrl, file, offset, end);
+                    offset = step.nextOffset;
+                    if (step.done) { videoId = step.videoId || ""; break; }
+                    setDirectUploadProgress({ text: "Mengunggah ke YouTube" + (sessionRes.channel ? " (" + sessionRes.channel + ")" : "") + "...", pct: Math.round(offset / file.size * 100), uploaded: offset, total: file.size });
+                }
+                if (!videoId) { failDirect("YouTube tidak mengembalikan id video setelah seluruh byte terkirim."); return; }
+                /* 3. Tandai Published di Sheet. */
+                setDirectUploadProgress({ text: "Menandai postingan sebagai Published...", pct: 100, uploaded: file.size, total: file.size });
+                let finRes;
+                try {
+                    const r = await fetch('/api/youtube-direct-complete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            session_token: getSessionToken(),
+                            content_id: payload.content_id,
+                            video_id: videoId,
+                            title: (payload.content_title || "").trim()
+                        })
+                    });
+                    finRes = await r.json();
+                } catch (e) {
+                    finRes = { success: false, error: "gagal_menghubungi_server" };
+                }
+                if (!finRes.success) {
+                    /* Video SUDAH terbit — hanya penandaan Sheet yang
+                     * gagal. Jangan sembunyikan id video dari pengguna. */
+                    composerDirectVideoFile = null;
+                    setComposerVideo("");
+                    setDirectUploadProgress(null);
+                    restoreBtn();
+                    showToast("Video sudah terbit di YouTube (id: " + videoId + "), tapi penandaan di Sheet gagal: " + (finRes.publish_error || finRes.error || "Error") + ". Cek videonya di YouTube Studio.", true);
+                    await bootstrapApp();
+                    return;
+                }
+                showToast("Terbit di YouTube!");
+                composerDirectVideoFile = null;
+                setComposerVideo("");
+                setDirectUploadProgress(null);
+                restoreBtn();
+                await bootstrapApp();
+            } catch (e) {
+                failDirect(e && e.message ? e.message : String(e));
+            }
         }
 
         /* Opsi C — upload resumable langsung ke Google Drive (4 Des 2026).

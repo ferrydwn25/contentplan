@@ -669,6 +669,7 @@ export {
   markPublishResult,
   markLargeUpload,
   resolveYouTubeSource,
+  initiateYouTubeUpload,
   publishYouTube,
   publishPost
 };
