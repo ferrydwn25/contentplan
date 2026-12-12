@@ -585,15 +585,17 @@ async function main() {
     }
     console.log(`[yt-large] sumber: ${String(source.fileName || '')} (${fmtSize(fileSize)}, ${String(source.mimeType || '')})`);
 
-    /* Safety valve: ternyata bukan video besar -> kembalikan ke dispatcher
-     * normal (Retry; dispatcher memprosesnya pada tick berikutnya). */
+    /* Tanpa safety valve ukuran: baris yang sampai ke worker sudah
+     * ditandai large_upload=true secara eksplisit (dispatcher melewatinya
+     * sebagai large_video_queued), jadi worker mengunggahnya berapa pun
+     * ukurannya. Ini juga jalur cadangan yang kokoh (chunk 8 MB + retry
+     * per chunk) saat jalur dispatcher terus terminated pada file kecil
+     * (kasus TJR Clipper batch A, 12 Des 2026: Clip Vault Daily + The
+     * Daily Cut gagal 2-3x di dispatcher). Valve lama justru membuat
+     * baris kecil yang ter-flag berputar selamanya: worker mengembalikan
+     * ke dispatcher, dispatcher melewatinya lagi. */
     if (fileSize <= LARGE_VIDEO_BYTES) {
-      console.log(`[yt-large] ${contentId}: ukuran ${fmtSize(fileSize)} <= 100 MB — bukan video besar, kembalikan ke dispatcher normal.`);
-      await markResult(contentId, 'Retry', {
-        publish_error: 'video_tidak_besar',
-        next_retry_at: new Date(Date.now() + RETRY_AFTER_MS).toISOString()
-      });
-      return 0;
+      console.log(`[yt-large] ${contentId}: ukuran ${fmtSize(fileSize)} <= 100 MB — tetap diunggah worker (large_upload eksplisit).`);
     }
 
     /* 6. Token akses YouTube saat ini dari GAS (tidak pernah refresh via GAS). */
